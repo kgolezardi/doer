@@ -284,12 +284,12 @@ h1, h2, h3, p { margin: 0; }
 .plan-layout.plan-empty-workspace { display: grid; grid-template-columns: 1fr; place-items: center; }
 .plan-empty-workspace > .empty-state { min-height: 100%; }
 .plan-layout.resizing, .plan-layout.resizing * { cursor: col-resize !important; user-select: none; }
-.pursuit-master { min-height: 0; display: flex; flex-direction: column; background: var(--master-surface); }
+.pursuit-master { min-height: 0; overflow: hidden; display: flex; flex-direction: column; background: var(--master-surface); }
 .pursuit-resizer { position: relative; z-index: 2; width: 7px; cursor: col-resize; touch-action: none; background: rgba(14,16,23,.12); }
 .pursuit-resizer::after { content: ""; position: absolute; inset: 0 auto 0 3px; width: 1px; background: var(--line); transition: width 120ms ease, background-color 120ms ease, transform 120ms ease; }
 .pursuit-resizer:hover::after, .pursuit-resizer:focus-visible::after, .plan-layout.resizing .pursuit-resizer::after { width: 2px; background: rgba(var(--accent-rgb), .72); transform: translateX(-.5px); }
 .pursuit-resizer:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.master-head { padding: 11px; border-bottom: 1px solid var(--line-soft); }
+.master-head { flex: none; padding: 11px; border-bottom: 1px solid var(--line-soft); }
 .master-head .segment { width: 100%; }
 .master-head .segment button { flex: 1; }
 .master-list { min-height: 0; flex: 1; overflow: auto; padding: 7px; }
@@ -311,8 +311,8 @@ h1, h2, h3, p { margin: 0; }
 .master-select.selected { color: var(--text); }
 .pursuit-drop-end { height: 2px; margin: 0 5px; border-radius: 2px; background: transparent; transition: background-color 100ms ease; }
 .pursuit-drop-end.active { background: var(--accent); box-shadow: 0 0 0 1px rgba(var(--accent-rgb), .15); }
-.pursuit-master > .inline-add { margin: 6px; border-top: 1px solid var(--line-soft); border-radius: 0; padding-top: 9px; }
-.pursuit-detail { min-width: 0; display: flex; flex-direction: column; padding: 18px; }
+.pursuit-master > .inline-add { flex: none; margin: 6px; border-top: 1px solid var(--line-soft); border-radius: 0; padding-top: 9px; }
+.pursuit-detail { min-width: 0; min-height: 0; overflow: hidden; display: flex; flex-direction: column; padding: 18px; }
 .pursuit-detail.archive-leaving { pointer-events: none; animation: pursuit-detail-out 190ms cubic-bezier(.4,0,.6,1) both; }
 .detail-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 1px 2px 18px; }
 .detail-title { display: block; max-width: 650px; margin-top: 3px; color: var(--text); font-size: 21px; font-weight: 600; letter-spacing: -.012em; }
