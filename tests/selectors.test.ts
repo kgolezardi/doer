@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createSeedData } from '../src/data/seed';
+import { loadDemoData } from './fixtures/demo-data';
 import {
   selectActivePursuits,
   selectBlocks,
@@ -12,55 +12,55 @@ import {
   selectStatusForPursuitDay,
 } from '../src/domain/selectors';
 
-describe('snapshot selectors', () => {
+describe('data selectors', () => {
   it('applies soft-deletion, archive visibility, and persisted ordering consistently', () => {
-    const snapshot = createSeedData('2026-08-12');
-    snapshot.pursuits[0] = { ...snapshot.pursuits[0], sortOrder: 2 };
-    snapshot.pursuits[1] = { ...snapshot.pursuits[1], sortOrder: 0 };
-    snapshot.pursuits[2] = { ...snapshot.pursuits[2], deletedAt: '2026-08-12T12:00:00.000Z' };
-    snapshot.pursuits[3] = { ...snapshot.pursuits[3], archivedAt: '2026-08-12T12:00:00.000Z' };
-    snapshot.blocks[0] = { ...snapshot.blocks[0], sortOrder: 4 };
-    snapshot.blocks[1] = { ...snapshot.blocks[1], sortOrder: 0 };
-    snapshot.blocks[2] = { ...snapshot.blocks[2], deletedAt: '2026-08-12T12:00:00.000Z' };
+    const data = loadDemoData('2026-08-12');
+    data.pursuits[0] = { ...data.pursuits[0], sortOrder: 2 };
+    data.pursuits[1] = { ...data.pursuits[1], sortOrder: 0 };
+    data.pursuits[2] = { ...data.pursuits[2], deletedAt: '2026-08-12T12:00:00.000Z' };
+    data.pursuits[3] = { ...data.pursuits[3], archivedAt: '2026-08-12T12:00:00.000Z' };
+    data.blocks[0] = { ...data.blocks[0], sortOrder: 4 };
+    data.blocks[1] = { ...data.blocks[1], sortOrder: 0 };
+    data.blocks[2] = { ...data.blocks[2], deletedAt: '2026-08-12T12:00:00.000Z' };
 
-    expect(selectPursuits(snapshot).map((pursuit) => pursuit.id)).not.toContain(snapshot.pursuits[2].id);
-    expect(selectActivePursuits(snapshot).map((pursuit) => pursuit.id)).toEqual(expect.arrayContaining([snapshot.pursuits[1].id, snapshot.pursuits[0].id]));
-    expect(selectActivePursuits(snapshot)[0].id).toBe(snapshot.pursuits[1].id);
-    expect(selectActivePursuits(snapshot).map((pursuit) => pursuit.id)).not.toContain(snapshot.pursuits[3].id);
-    expect(selectBlocks(snapshot)[0].id).toBe(snapshot.blocks[1].id);
-    expect(selectBlocks(snapshot).map((block) => block.id)).not.toContain(snapshot.blocks[2].id);
+    expect(selectPursuits(data).map((pursuit) => pursuit.id)).not.toContain(data.pursuits[2].id);
+    expect(selectActivePursuits(data).map((pursuit) => pursuit.id)).toEqual(expect.arrayContaining([data.pursuits[1].id, data.pursuits[0].id]));
+    expect(selectActivePursuits(data)[0].id).toBe(data.pursuits[1].id);
+    expect(selectActivePursuits(data).map((pursuit) => pursuit.id)).not.toContain(data.pursuits[3].id);
+    expect(selectBlocks(data)[0].id).toBe(data.blocks[1].id);
+    expect(selectBlocks(data).map((block) => block.id)).not.toContain(data.blocks[2].id);
   });
 
   it('selects effective Plays, Moves, and status for a particular day', () => {
-    const snapshot = createSeedData('2026-08-12');
-    const pursuit = snapshot.pursuits[0];
-    const recurring = snapshot.plays.find((play) => play.recurrence === 'daily')!;
-    snapshot.plays = snapshot.plays.map((play) => play.id === recurring.id
-      ? { ...play, pursuitId: pursuit.id, bucket: 'now', completedOn: snapshot.demoToday }
+    const data = loadDemoData('2026-08-12');
+    const pursuit = data.pursuits[0];
+    const recurring = data.plays.find((play) => play.recurrence === 'daily')!;
+    data.plays = data.plays.map((play) => play.id === recurring.id
+      ? { ...play, pursuitId: pursuit.id, bucket: 'now', completedOn: data.today }
       : play);
 
-    expect(selectPlaysForPursuitBucket(snapshot, pursuit.id, snapshot.demoToday, 'played').map((play) => play.id)).toContain(recurring.id);
-    expect(selectPlaysForPursuitBucket(snapshot, pursuit.id, '2026-08-11', 'now').map((play) => play.id)).toContain(recurring.id);
-    expect(selectMovesForPursuitDay(snapshot, pursuit.id, snapshot.demoToday).every((move) => move.pursuitId === pursuit.id && move.day === snapshot.demoToday)).toBe(true);
-    expect(['nothing', 'thought', 'moved']).toContain(selectStatusForPursuitDay(snapshot, pursuit.id, snapshot.demoToday));
+    expect(selectPlaysForPursuitBucket(data, pursuit.id, data.today, 'played').map((play) => play.id)).toContain(recurring.id);
+    expect(selectPlaysForPursuitBucket(data, pursuit.id, '2026-08-11', 'now').map((play) => play.id)).toContain(recurring.id);
+    expect(selectMovesForPursuitDay(data, pursuit.id, data.today).every((move) => move.pursuitId === pursuit.id && move.day === data.today)).toBe(true);
+    expect(['nothing', 'thought', 'moved']).toContain(selectStatusForPursuitDay(data, pursuit.id, data.today));
   });
 
   it('keeps cross-pursuit and review visibility rules out of components', () => {
-    const snapshot = createSeedData('2026-08-12');
-    const archived = snapshot.pursuits[0];
-    snapshot.pursuits[0] = { ...archived, archivedAt: '2026-08-12T12:00:00.000Z' };
-    const archivedPlay = snapshot.plays.find((play) => play.pursuitId === archived.id)!;
-    snapshot.plays = snapshot.plays.map((play) => play.id === archivedPlay.id
-      ? { ...play, bucket: 'now', completedOn: snapshot.demoToday }
+    const data = loadDemoData('2026-08-12');
+    const archived = data.pursuits[0];
+    data.pursuits[0] = { ...archived, archivedAt: '2026-08-12T12:00:00.000Z' };
+    const archivedPlay = data.plays.find((play) => play.pursuitId === archived.id)!;
+    data.plays = data.plays.map((play) => play.id === archivedPlay.id
+      ? { ...play, bucket: 'now', completedOn: data.today }
       : play);
 
-    expect(selectNowPlaysAcrossActivePursuits(snapshot, snapshot.demoToday).map((play) => play.id)).not.toContain(archivedPlay.id);
-    expect(selectCompletedPlaysForDay(snapshot, snapshot.demoToday).map((play) => play.id)).toContain(archivedPlay.id);
+    expect(selectNowPlaysAcrossActivePursuits(data, data.today).map((play) => play.id)).not.toContain(archivedPlay.id);
+    expect(selectCompletedPlaysForDay(data, data.today).map((play) => play.id)).toContain(archivedPlay.id);
 
-    const periodDays = new Set([snapshot.demoToday]);
-    const withContent = selectPursuitsWithContentInDays(snapshot, periodDays);
-    const archivedHasContent = snapshot.moves.some((move) => !move.deletedAt && move.pursuitId === archived.id && periodDays.has(move.day))
-      || snapshot.statuses.some((status) => !status.deletedAt && status.pursuitId === archived.id && periodDays.has(status.day));
+    const periodDays = new Set([data.today]);
+    const withContent = selectPursuitsWithContentInDays(data, periodDays);
+    const archivedHasContent = data.moves.some((move) => !move.deletedAt && move.pursuitId === archived.id && periodDays.has(move.day))
+      || data.statuses.some((status) => !status.deletedAt && status.pursuitId === archived.id && periodDays.has(status.day));
     expect(withContent.some((pursuit) => pursuit.id === archived.id)).toBe(archivedHasContent);
   });
 });

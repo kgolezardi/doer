@@ -175,13 +175,13 @@ All three modes rendered and fully interactive against mock state. Menu bar extr
 
 ### Phase 2 — Local persistence
 
-SQLite behind the same module interface. Day rollover, editable accumulated time, real dates. Schema built sync-ready as described above.
+SQLite is the sole source of domain truth behind the renderer's typed IPC interface; there is no parallel in-memory repository or mutable main-process data model. Domain commands perform targeted transactional SQL, and tests run against isolated SQLite databases. Day rollover, editable accumulated time, real dates, unrestricted backfill, persisted appearance and onboarding completion, and portable backup import/export. Users who have not completed onboarding see it automatically at startup; an early dismissal lasts only for the current session. Schema built sync-ready as described above.
 
 Then use it for real for two weeks before building further. This step is slow for reasons unrelated to engineering.
 
 ### Phase 3 — Repair and refinement
 
-Backfill, continuing the previous day past midnight, and whatever two weeks of real use exposes. This phase's contents are unknowable in advance, which is why it follows use rather than preceding it.
+Continuing the previous day past midnight, and whatever two weeks of real use exposes. This phase's contents are unknowable in advance, which is why it follows use rather than preceding it.
 
 ### Phase 4 — Supabase
 

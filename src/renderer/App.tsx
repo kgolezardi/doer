@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import { ChartNoAxesCombined, CircleQuestionMark, Hourglass, ListChecks, ListTodo, LogOut, Moon, Palette, Sun } from 'lucide-react';
-import type { Appearance, ColorTheme, Mode } from '../shared/types';
-import { useDoerSnapshot, useTimerSnapshot } from './hooks';
+import { ChartNoAxesCombined, CircleQuestionMark, Download, Hourglass, ListChecks, ListTodo, LogOut, Moon, Palette, Sun, Upload } from 'lucide-react';
+import type { ColorTheme, Mode } from '../shared/types';
+import { appStore } from './app-store';
+import { useDomainState, usePreferences, useTimerState } from './hooks';
 import { Plan } from './components/Plan';
 import { Track } from './components/Track';
 import { Review } from './components/Review';
@@ -24,20 +25,21 @@ const colorThemes: Array<{ id: ColorTheme; label: string }> = [
 export function App() {
   const [mode, setMode] = useState<Mode>('track');
   const [showWhatsNow, setShowWhatsNow] = useState(false);
-  const [showOnboarding, setShowOnboarding] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
-  const [appearance, setAppearance] = useState<Appearance>('dark');
-  const [colorTheme, setColorTheme] = useState<ColorTheme>('ember');
+  const [preferences, setPreferences] = usePreferences();
+  const [onboardingRequested, setOnboardingRequested] = useState(false);
+  const [onboardingDismissed, setOnboardingDismissed] = useState(false);
+  const showOnboarding = onboardingRequested || (!preferences.onboardingCompleted && !onboardingDismissed);
+  const { appearance, colorTheme } = preferences;
   const [planTarget, setPlanTarget] = useState<{ id: string; request: number }>();
   const accountMenuRef = useRef<HTMLDivElement>(null);
-  const snapshot = useDoerSnapshot();
-  const timer = useTimerSnapshot();
-  useEffect(() => window.doer.app.onNavigate(setMode), []);
+  const data = useDomainState();
+  const timer = useTimerState();
+  useEffect(() => appStore.subscribeNavigation(setMode), []);
   useEffect(() => {
     document.documentElement.dataset.theme = appearance;
     document.documentElement.dataset.palette = colorTheme;
     document.documentElement.style.colorScheme = appearance;
-    void window.doer.app.setAppearance(appearance, colorTheme);
   }, [appearance, colorTheme]);
   useEffect(() => {
     if (!accountOpen) return undefined;
@@ -54,6 +56,14 @@ export function App() {
       document.removeEventListener('keydown', closeOnEscape);
     };
   }, [accountOpen]);
+  const dismissOnboarding = () => {
+    setOnboardingRequested(false);
+    setOnboardingDismissed(true);
+  };
+  const completeOnboarding = () => {
+    dismissOnboarding();
+    if (!preferences.onboardingCompleted) setPreferences({ ...preferences, onboardingCompleted: true });
+  };
   return (
     <div className="app-shell">
       <header className="top-navigation">
@@ -67,7 +77,7 @@ export function App() {
         </nav>
         <div className="top-actions">
           <button className={`whats-now-trigger ${showWhatsNow ? 'active' : ''}`} aria-expanded={showWhatsNow} onClick={() => {
-            setShowOnboarding(false);
+            if (showOnboarding) dismissOnboarding();
             setShowWhatsNow((open) => !open);
           }}><ListChecks size={14} />What’s now</button>
           <button
@@ -79,14 +89,15 @@ export function App() {
             onClick={() => {
               setShowWhatsNow(false);
               setAccountOpen(false);
-              setShowOnboarding((open) => !open);
+              if (showOnboarding) dismissOnboarding();
+              else setOnboardingRequested(true);
             }}
           ><CircleQuestionMark size={17} /></button>
           <div className={`account-menu ${accountOpen ? 'open' : ''}`} ref={accountMenuRef}>
             <button type="button" className="avatar-button" aria-label="Account menu" aria-haspopup="menu" aria-expanded={accountOpen} title="Account" onClick={() => setAccountOpen((open) => !open)}><span>K</span></button>
             {accountOpen && <div className="account-popover" role="menu" aria-label="Account options">
-              <div className="account-identity"><span>K</span><div><strong>Kiarash</strong><small>Local prototype</small></div></div>
-              <button type="button" className="appearance-menu-item" role="switch" aria-checked={appearance === 'light'} aria-label="Light mode" onClick={() => setAppearance((current) => current === 'dark' ? 'light' : 'dark')}>
+              <div className="account-identity"><span>K</span><div><strong>Kiarash</strong><small>Local data</small></div></div>
+              <button type="button" className="appearance-menu-item" role="switch" aria-checked={appearance === 'light'} aria-label="Light mode" onClick={() => setPreferences({ ...preferences, appearance: appearance === 'dark' ? 'light' : 'dark' })}>
                 {appearance === 'light' ? <Sun size={14} /> : <Moon size={14} />}
                 <span>Light mode</span>
                 <span className={`appearance-switch ${appearance === 'light' ? 'on' : ''}`} aria-hidden><i /></span>
@@ -101,22 +112,24 @@ export function App() {
                     aria-label={`${theme.label} theme`}
                     aria-pressed={colorTheme === theme.id}
                     data-color-theme={theme.id}
-                    onClick={() => setColorTheme(theme.id)}
+                    onClick={() => setPreferences({ ...preferences, colorTheme: theme.id })}
                   ><i aria-hidden /><span>{theme.label}</span></button>)}
                 </div>
               </div>
+              <button type="button" role="menuitem" onClick={() => { setAccountOpen(false); void appStore.importBackup(); }}><Upload size={14} />Import backup…</button>
+              <button type="button" role="menuitem" onClick={() => { setAccountOpen(false); void appStore.exportBackup(); }}><Download size={14} />Export backup…</button>
               <button type="button" role="menuitem" title="Available in a later phase" onClick={() => setAccountOpen(false)}><LogOut size={14} />Logout<small>Soon</small></button>
             </div>}
           </div>
         </div>
       </header>
       <main className="main-surface">
-        {mode === 'plan' && <Plan key={planTarget?.request ?? 0} snapshot={snapshot} selectedPursuitId={planTarget?.id} />}
-        {mode === 'track' && <Track snapshot={snapshot} timer={timer} />}
-        {mode === 'review' && <Review snapshot={snapshot} />}
+        {mode === 'plan' && <Plan key={planTarget?.request ?? 0} data={data} selectedPursuitId={planTarget?.id} />}
+        {mode === 'track' && <Track data={data} timer={timer} />}
+        {mode === 'review' && <Review data={data} />}
       </main>
       {showWhatsNow && <WhatsNow
-        snapshot={snapshot}
+        data={data}
         onClose={() => setShowWhatsNow(false)}
         onOpenPursuit={(pursuitId) => {
           setPlanTarget((current) => ({ id: pursuitId, request: (current?.request ?? 0) + 1 }));
@@ -125,10 +138,10 @@ export function App() {
         }}
       />}
       {showOnboarding && <Onboarding
-        onClose={() => setShowOnboarding(false)}
+        onClose={dismissOnboarding}
         onOpenPlan={() => {
           setMode('plan');
-          setShowOnboarding(false);
+          completeOnboarding();
         }}
       />}
     </div>

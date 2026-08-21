@@ -1,6 +1,7 @@
 import { Pause, Play, Square } from 'lucide-react';
+import { appStore } from '../app-store';
 import { elapsedFor, useNow } from '../hooks';
-import type { TimerSnapshot } from '../../shared/types';
+import type { TimerState } from '../../shared/types';
 import { Segment } from './ui';
 import { formatClock } from '../clock';
 
@@ -24,13 +25,13 @@ function AnimatedClock({ value, overtime }: { value: number; overtime: boolean }
   );
 }
 
-export function TimerClock({ snapshot, compact = false }: { snapshot: TimerSnapshot; compact?: boolean }) {
-  const active = snapshot.active;
+export function TimerClock({ state, compact = false }: { state: TimerState; compact?: boolean }) {
+  const active = state.active;
   const now = useNow(active?.phase === 'running');
-  const elapsed = active ? elapsedFor(snapshot, active.id, now) : 0;
+  const elapsed = active ? elapsedFor(state, active.id, now) : 0;
   const remaining = active ? active.allocationSeconds * 1000 - elapsed : 0;
-  const overtime = snapshot.displayMode === 'remaining' && remaining < 0;
-  const shown = active && snapshot.displayMode === 'remaining' ? remaining : elapsed;
+  const overtime = state.displayMode === 'remaining' && remaining < 0;
+  const shown = active && state.displayMode === 'remaining' ? remaining : elapsed;
 
   return (
     <div className={`timer-clock ${compact ? 'compact' : 'expanded'} ${active?.phase ?? 'idle'}`}>
@@ -38,15 +39,15 @@ export function TimerClock({ snapshot, compact = false }: { snapshot: TimerSnaps
       <AnimatedClock value={shown} overtime={overtime} />
       <Segment
         label="Timer display"
-        value={snapshot.displayMode}
-        onChange={(mode) => void window.doer.timer.setDisplayMode(mode)}
+        value={state.displayMode}
+        onChange={(mode) => void appStore.dispatch({ type: 'setTimerDisplayMode', mode })}
         options={[{ value: 'remaining', label: 'Remaining' }, { value: 'elapsed', label: 'Elapsed' }]}
       />
       {active && <div className="timer-actions">
-        <button className="round-control primary" aria-label={active.phase === 'running' ? 'Pause timer' : 'Resume timer'} onClick={() => void (active.phase === 'running' ? window.doer.timer.pause() : window.doer.timer.resume())}>
+        <button className="round-control primary" aria-label={active.phase === 'running' ? 'Pause timer' : 'Resume timer'} onClick={() => void appStore.dispatch({ type: active.phase === 'running' ? 'pauseTimer' : 'resumeTimer' })}>
           {active.phase === 'running' ? <Pause size={18} fill="currentColor" /> : <Play size={18} fill="currentColor" />}
         </button>
-        <button className="round-control" aria-label="Stop timer" onClick={() => void window.doer.timer.stop()}><Square size={15} fill="currentColor" /></button>
+        <button className="round-control" aria-label="Stop timer" onClick={() => void appStore.dispatch({ type: 'stopTimer' })}><Square size={15} fill="currentColor" /></button>
       </div>}
     </div>
   );

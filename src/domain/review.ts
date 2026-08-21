@@ -1,10 +1,6 @@
 import { daysBetween } from '../shared/date';
-import type { DoerSnapshot, LocalDate, StatusValue } from '../shared/types';
-import {
-  selectMovesForPursuitDays,
-  selectPursuits,
-  selectStatusesForPursuitDays,
-} from '../domain/selectors';
+import type { DomainState, LocalDate, StatusValue } from '../shared/types';
+import { selectMovesForPursuitDays, selectPursuits, selectStatusesForPursuitDays } from './selectors';
 
 export interface AggregatedMove {
   text: string;
@@ -21,25 +17,23 @@ export function normalizeMoveText(text: string): string {
   return text.trim().replace(/\s+/g, ' ').toLocaleLowerCase();
 }
 
-export function aggregatePeriod(snapshot: DoerSnapshot, start: LocalDate, end: LocalDate): PursuitRollup[] {
+export function aggregatePeriod(data: DomainState, start: LocalDate, end: LocalDate): PursuitRollup[] {
   const days = new Set(daysBetween(start, end));
-  const pursuits = selectPursuits(snapshot);
+  const pursuits = selectPursuits(data);
   const pursuitsById = new Map(pursuits.map((pursuit) => [pursuit.id, pursuit]));
   return pursuits
     .map((pursuit) => {
-      const statuses = selectStatusesForPursuitDays(snapshot, pursuit.id, days);
+      const statuses = selectStatusesForPursuitDays(data, pursuit.id, days);
       const status: StatusValue = statuses.some((item) => item.status === 'moved')
         ? 'moved'
         : statuses.some((item) => item.status === 'thought') ? 'thought' : 'nothing';
-
       const grouped = new Map<string, AggregatedMove>();
-      selectMovesForPursuitDays(snapshot, pursuit.id, days).forEach((move) => {
+      selectMovesForPursuitDays(data, pursuit.id, days).forEach((move) => {
         const key = normalizeMoveText(move.text);
         const existing = grouped.get(key);
         if (existing) existing.count += 1;
         else grouped.set(key, { text: move.text.trim().replace(/\s+/g, ' '), count: 1 });
       });
-
       return { pursuitId: pursuit.id, status, moves: [...grouped.values()] };
     })
     .filter((rollup) => {

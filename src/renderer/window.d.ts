@@ -1,4 +1,4 @@
-import type { DoerBridge } from '../shared/types';
+import type { DoerBridge } from '../shared/api';
 
 declare global {
   interface Window {

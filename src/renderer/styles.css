@@ -349,6 +349,9 @@ h1, h2, h3, p { margin: 0; }
 .date-control > button { display: grid; place-items: center; width: 27px; height: 27px; border-radius: 6px; background: transparent; color: var(--muted); }
 .date-control > button:hover:not(:disabled) { background: var(--panel-hover); color: var(--text); }
 .date-control > div { min-width: 205px; display: flex; justify-content: center; align-items: center; gap: 7px; font-size: 13px; }
+.date-picker { position: relative; cursor: pointer; }
+.date-picker input { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; }
+.date-picker:focus-within { border-radius: 5px; outline: 2px solid rgba(var(--accent-rgb), .55); outline-offset: 2px; }
 .track-workspace { min-height: 0; flex: 1; }
 .track-layout { height: 100%; min-height: 0; display: grid; grid-template-columns: minmax(510px,1fr) 320px; }
 .pursuits-pane, .timer-pane { min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
@@ -450,6 +453,8 @@ h1, h2, h3, p { margin: 0; }
 .block-name-input { min-width: 0; width: 100%; padding: 0 2px 4px; border: 0; border-bottom: 1px solid transparent; outline: 0; color: #d9dce6; background: transparent; font-size: 13.5px; font-weight: 500; }
 .block-name-input:focus { border-bottom-color: rgba(var(--accent-rgb), .5); }
 .duration-editor { display: flex; align-items: center; gap: 6px; }
+.duration-editor.elapsed-editor { padding-top: 2px; border-top: 1px solid var(--line-soft); }
+.duration-editor.elapsed-editor > small { min-width: 38px; color: var(--subtle); font-size: 10px; text-transform: uppercase; letter-spacing: .04em; }
 .duration-editor label { display: inline-flex; align-items: center; gap: 3px; color: var(--muted); font-size: 11.5px; }
 .duration-editor input { width: 42px; padding: 4px 5px; border: 1px solid var(--line); border-radius: 6px; outline: 0; color: #d9dce6; background: rgba(0,0,0,.18); text-align: right; font-variant-numeric: tabular-nums; }
 .duration-editor input:focus { border-color: rgba(var(--accent-rgb), .42); background: rgba(8,10,15,.36); }

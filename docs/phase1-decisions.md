@@ -258,7 +258,7 @@ Reduced-motion preferences must replace nonessential movement and confetti with 
 
 Phase 2 may replace storage and transport, but should preserve these boundaries:
 
-- React screens depend on repository hooks and the asynchronous `DoerRepository` contract, not the in-memory implementation.
+- In Phase 1, React screens depended on repository hooks and the asynchronous `DoerRepository` contract rather than directly on the in-memory implementation. Phase 2 replaced that interim contract with one renderer `AppStore`, a typed application-command API, and a revisioned `DomainState` read model backed only by SQLite.
 - Electron main, secure preload, and React renderer remain separated.
 - Context isolation and sandboxing remain enabled; Node integration remains disabled.
 - Preload exposes only typed, allow-listed operations.

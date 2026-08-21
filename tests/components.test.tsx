@@ -3,18 +3,48 @@ import { describe, expect, it, vi } from 'vitest';
 import { EditableText, Segment } from '../src/renderer/components/ui';
 import { formatClock } from '../src/renderer/clock';
 import { Plan } from '../src/renderer/components/Plan';
-import { createSeedData } from '../src/data/seed';
+import { loadDemoData } from './fixtures/demo-data';
 import { Track } from '../src/renderer/components/Track';
 import { Review } from '../src/renderer/components/Review';
 import { WhatsNow } from '../src/renderer/components/WhatsNow';
 import { Onboarding } from '../src/renderer/components/Onboarding';
-import type { TimerSnapshot } from '../src/shared/types';
-import { doerRepository } from '../src/data/repository';
+import { appStore, RendererAppStore } from '../src/renderer/app-store';
+import type { AppEvent, DoerBridge } from '../src/shared/api';
+import type { TimerState } from '../src/shared/types';
 import { allocationSecondsFromParts, formatAllocation, splitAllocation } from '../src/renderer/duration';
 
-const idleTimer: TimerSnapshot = { active: null, accumulatedMsByBlock: {}, displayMode: 'remaining', revision: 0 };
+const idleTimer: TimerState = { day: '2026-08-12', active: null, accumulatedMsByBlock: {}, displayMode: 'remaining', revision: 0 };
 
 describe('shared interactions', () => {
+  it('ignores out-of-order domain-data broadcasts', async () => {
+    const initial = { ...loadDemoData('2026-08-12'), revision: 2 };
+    let publish: (event: AppEvent) => void = () => undefined;
+    const bridge = {
+      bootstrap: async () => ({
+        domain: initial,
+        preferences: { appearance: 'dark', colorTheme: 'ember', onboardingCompleted: true },
+        timer: idleTimer,
+      }),
+      dispatch: async () => undefined,
+      subscribe: (listener: (event: AppEvent) => void) => { publish = listener; return () => undefined; },
+      importBackup: async () => ({ status: 'cancelled' }),
+      exportBackup: async () => ({ status: 'cancelled' }),
+    } as unknown as DoerBridge;
+    const store = new RendererAppStore(bridge);
+    const listener = vi.fn();
+    await store.initialize();
+    store.subscribe(listener);
+
+    publish({ type: 'domainChanged', domain: { ...initial, revision: 1, today: '2026-08-11' } });
+    expect(store.getDomain()).toBe(initial);
+    expect(listener).not.toHaveBeenCalled();
+
+    const current = { ...initial, revision: 3, today: '2026-08-13' };
+    publish({ type: 'domainChanged', domain: current });
+    expect(store.getDomain()).toBe(current);
+    expect(listener).toHaveBeenCalledOnce();
+  });
+
   it('commits inline edits on enter and cancels on escape', () => {
     const commit = vi.fn();
     const { rerender } = render(<EditableText value="Original" onCommit={commit} />);
@@ -72,7 +102,7 @@ describe('shared interactions', () => {
   });
 
   it('shows Daily Review as a pursuit-by-day matrix with quiet empty cells', () => {
-    const { container } = render(<Review snapshot={createSeedData('2026-08-12')} />);
+    const { container } = render(<Review data={loadDemoData('2026-08-12')} />);
     fireEvent.click(screen.getByRole('button', { name: 'Daily' }));
     expect(screen.getByRole('table', { name: 'Daily pursuit review' })).toBeVisible();
     expect(container.querySelectorAll('.daily-matrix-row')).toHaveLength(11);
@@ -90,8 +120,8 @@ describe('shared interactions', () => {
   });
 
   it('renders the populated Plan workspace', () => {
-    const snapshot = createSeedData('2026-08-12');
-    render(<Plan snapshot={snapshot} />);
+    const data = loadDemoData('2026-08-12');
+    render(<Plan data={data} />);
     expect(screen.getByRole('heading', { name: 'Plan' })).toBeVisible();
     expect(screen.getAllByText('Build my professional network')).toHaveLength(2);
     expect(screen.getByText('Review my connections list, connect with everyone remaining, and send five messages')).toBeVisible();
@@ -108,30 +138,30 @@ describe('shared interactions', () => {
   });
 
   it('shows illustrated empty states for Plan, Track, Review, and timer presets', () => {
-    const empty = createSeedData('2026-08-12');
+    const empty = loadDemoData('2026-08-12');
     empty.pursuits = [];
     empty.plays = [];
     empty.moves = [];
     empty.statuses = [];
     empty.blocks = [];
 
-    const { rerender } = render(<Plan snapshot={empty} />);
+    const { rerender } = render(<Plan data={empty} />);
     expect(screen.getByText('No pursuits yet')).toBeVisible();
     expect(screen.getByText('Start with something worth moving forward.')).toBeVisible();
     expect(screen.getByRole('textbox', { name: 'New pursuit' })).toBeVisible();
 
-    rerender(<Track snapshot={empty} timer={idleTimer} />);
+    rerender(<Track data={empty} timer={idleTimer} />);
     expect(screen.getByText('Nothing to track yet')).toBeVisible();
     expect(screen.getByText('No timer presets')).toBeVisible();
     expect(screen.getByText('Use Edit to add your first preset.')).toBeVisible();
 
-    rerender(<Review snapshot={empty} />);
+    rerender(<Review data={empty} />);
     expect(screen.getByText('Nothing to review yet')).toBeVisible();
     expect(screen.getByText('Your pursuit history will gather here as you track it.')).toBeVisible();
   });
 
   it('resizes the Plan pursuit pane with the accessible separator', () => {
-    render(<Plan snapshot={createSeedData('2026-08-12')} />);
+    render(<Plan data={loadDemoData('2026-08-12')} />);
     const separator = screen.getByRole('separator', { name: 'Resize pursuits list' });
     expect(separator).toHaveAttribute('aria-valuenow', '310');
     fireEvent.keyDown(separator, { key: 'ArrowRight' });
@@ -144,28 +174,30 @@ describe('shared interactions', () => {
 
   it('animates a pursuit before committing its archive transition', async () => {
     vi.useFakeTimers();
-    const archive = vi.spyOn(doerRepository, 'setPursuitArchived').mockResolvedValue();
+    const execute = vi.spyOn(appStore, 'dispatch').mockResolvedValue(undefined);
     try {
-      const { container } = render(<Plan snapshot={createSeedData('2026-08-12')} />);
+      const { container } = render(<Plan data={loadDemoData('2026-08-12')} />);
       fireEvent.click(screen.getByRole('button', { name: 'Archive pursuit' }));
       expect(container.querySelector('.archive-button')).toHaveClass('committing');
       expect(container.querySelector('.pursuit-detail')).toHaveClass('archive-leaving');
-      expect(archive).not.toHaveBeenCalled();
+      expect(execute).not.toHaveBeenCalled();
       await act(async () => {
         vi.advanceTimersByTime(190);
         await Promise.resolve();
       });
-      expect(archive).toHaveBeenCalledWith(createSeedData('2026-08-12').pursuits[0].id, true);
+      expect(execute).toHaveBeenCalledWith({
+        type: 'setPursuitArchived', id: loadDemoData('2026-08-12').pursuits[0].id, archived: true,
+      });
     } finally {
-      archive.mockRestore();
+      execute.mockRestore();
       vi.useRealTimers();
     }
   });
 
   it('reorders pursuits at the indicated drop position', () => {
-    const snapshot = createSeedData('2026-08-12');
-    const reorder = vi.spyOn(doerRepository, 'reorderPursuit').mockResolvedValue();
-    render(<Plan snapshot={snapshot} />);
+    const data = loadDemoData('2026-08-12');
+    const execute = vi.spyOn(appStore, 'dispatch').mockResolvedValue(undefined);
+    render(<Plan data={data} />);
     const source = screen.getByRole('button', { name: /Stay ready for interviews/ }).closest('.master-item')!;
     const target = screen.getByRole('button', { name: /Build my professional network/ }).closest('.master-item')!;
     vi.spyOn(target, 'getBoundingClientRect').mockReturnValue({
@@ -188,16 +220,16 @@ describe('shared interactions', () => {
     Object.defineProperty(drop, 'clientY', { value: 5 });
     fireEvent(target, dragOver);
     fireEvent(target, drop);
-    expect(reorder).toHaveBeenCalledWith(snapshot.pursuits[1].id, 0);
-    reorder.mockRestore();
+    expect(execute).toHaveBeenCalledWith({ type: 'reorderPursuit', id: data.pursuits[1].id, targetIndex: 0 });
+    execute.mockRestore();
   });
 
   it('reorders a play at its precise drop position', () => {
-    const snapshot = createSeedData('2026-08-12');
-    const reorder = vi.spyOn(doerRepository, 'reorderPlayForDay').mockResolvedValue();
-    render(<Plan snapshot={snapshot} />);
+    const data = loadDemoData('2026-08-12');
+    const execute = vi.spyOn(appStore, 'dispatch').mockResolvedValue(undefined);
+    render(<Plan data={data} />);
     fireEvent.click(screen.getByRole('button', { name: /Stay current on tech and business/ }));
-    const sourcePlay = snapshot.plays.find((item) => item.text === 'Read X for 20 minutes')!;
+    const sourcePlay = data.plays.find((item) => item.text === 'Read X for 20 minutes')!;
     const source = screen.getByRole('textbox', { name: `Edit ${sourcePlay.text}` }).closest('.play-card')!;
     const target = screen.getByRole('textbox', { name: 'Edit Read Stratechery for 40 minutes' }).closest('.play-card')!;
     vi.spyOn(target, 'getBoundingClientRect').mockReturnValue({
@@ -213,16 +245,16 @@ describe('shared interactions', () => {
     fireEvent.dragStart(source.querySelector('.play-drag-handle')!, { dataTransfer });
     fireEvent.dragOver(target, { dataTransfer, clientY: 25 });
     fireEvent.drop(target, { dataTransfer, clientY: 25 });
-    expect(reorder).toHaveBeenCalledWith(sourcePlay.id, '2026-08-12', 'now', 1);
-    reorder.mockRestore();
+    expect(execute).toHaveBeenCalledWith({ type: 'reorderPlayForDay', id: sourcePlay.id, day: '2026-08-12', bucket: 'now', targetIndex: 1 });
+    execute.mockRestore();
   });
 
   it('shows Now plays as animated completion checkboxes', async () => {
     vi.useFakeTimers();
-    const completePlay = vi.spyOn(doerRepository, 'completePlay').mockResolvedValue();
+    const execute = vi.spyOn(appStore, 'dispatch').mockResolvedValue(undefined);
     try {
-      const snapshot = createSeedData('2026-08-12');
-      render(<Track snapshot={snapshot} timer={idleTimer} />);
+      const data = loadDemoData('2026-08-12');
+      render(<Track data={data} timer={idleTimer} />);
       const statusGroup = screen.getByRole('group', { name: 'Status for Build my professional network' });
       expect(statusGroup).toHaveAttribute('data-status', 'thought');
       expect(statusGroup.querySelector('.status-selection')).toBeInTheDocument();
@@ -232,7 +264,7 @@ describe('shared interactions', () => {
       expect(pursuitToggle).toHaveAttribute('aria-expanded', 'true');
       const expandedPursuit = pursuitToggle.closest<HTMLElement>('.track-pursuit')!;
       expect(within(expandedPursuit).getByText('Plays')).toBeVisible();
-      const play = snapshot.plays.find((item) => item.pursuitId === snapshot.pursuits[0].id && item.bucket === 'now')!;
+      const play = data.plays.find((item) => item.pursuitId === data.pursuits[0].id && item.bucket === 'now')!;
       const checkbox = within(expandedPursuit).getByRole('checkbox', { name: `Complete ${play.text}` });
       expect(checkbox).toHaveAttribute('aria-checked', 'false');
       fireEvent.click(checkbox);
@@ -241,43 +273,41 @@ describe('shared interactions', () => {
       act(() => vi.advanceTimersByTime(650));
       expect(checkbox).toHaveClass('leaving');
       act(() => vi.advanceTimersByTime(350));
-      expect(completePlay).toHaveBeenCalledWith(play.id, '2026-08-12');
+      expect(execute).toHaveBeenCalledWith({ type: 'completePlay', id: play.id, day: '2026-08-12' });
     } finally {
-      completePlay.mockRestore();
+      execute.mockRestore();
       vi.useRealTimers();
     }
   });
 
   it('toggles daily recurrence in Plan and marks recurring plays wherever they are shown', () => {
-    const snapshot = createSeedData('2026-08-12');
-    const gymPlay = snapshot.plays.find((play) => play.text === 'Complete a gym session')!;
-    const setRecurrence = vi.spyOn(doerRepository, 'setPlayRecurrence').mockResolvedValue();
+    const data = loadDemoData('2026-08-12');
+    const gymPlay = data.plays.find((play) => play.text === 'Complete a gym session')!;
+    const execute = vi.spyOn(appStore, 'dispatch').mockResolvedValue(undefined);
     try {
-      const { unmount } = render(<Plan snapshot={snapshot} />);
+      const { unmount } = render(<Plan data={data} />);
       fireEvent.click(screen.getByRole('button', { name: /Train at the gym/ }));
       const recurrenceButton = screen.getByRole('button', { name: `Turn off recurring for ${gymPlay.text}` });
       expect(recurrenceButton).toHaveAttribute('aria-pressed', 'true');
       expect(screen.getByLabelText('Recurring daily')).toBeVisible();
       fireEvent.click(recurrenceButton);
-      expect(setRecurrence).toHaveBeenCalledWith(gymPlay.id, null);
+      expect(execute).toHaveBeenCalledWith({ type: 'setPlayRecurrence', id: gymPlay.id, recurrence: null });
       unmount();
 
-      render(<WhatsNow snapshot={snapshot} onClose={vi.fn()} onOpenPursuit={vi.fn()} />);
+      render(<WhatsNow data={data} onClose={vi.fn()} onOpenPursuit={vi.fn()} />);
       const gymRow = screen.getByRole('checkbox', { name: `Complete ${gymPlay.text}` }).closest<HTMLElement>('.whats-now-row')!;
       expect(within(gymRow).getByLabelText('Recurring daily')).toBeVisible();
     } finally {
-      setRecurrence.mockRestore();
+      execute.mockRestore();
     }
   });
 
   it('edits and adds blocks from Track using separate hour and minute fields', async () => {
-    const update = vi.spyOn(doerRepository, 'updateBlock').mockResolvedValue();
-    const create = vi.spyOn(doerRepository, 'createBlock').mockResolvedValue(createSeedData('2026-08-12').blocks[0]);
-    const syncActiveBlock = vi.fn().mockResolvedValue(idleTimer);
-    const originalDoer = Object.getOwnPropertyDescriptor(window, 'doer');
-    Object.defineProperty(window, 'doer', { configurable: true, value: { timer: { syncActiveBlock } } });
+    const dispatch = vi.spyOn(appStore, 'dispatch').mockImplementation(async (command) => (
+      command.type === 'createBlock' ? loadDemoData('2026-08-12').blocks[0] : undefined
+    ));
     try {
-      render(<Track snapshot={createSeedData('2026-08-12')} timer={idleTimer} />);
+      render(<Track data={loadDemoData('2026-08-12')} timer={idleTimer} />);
       expect(screen.getByText('9h 30m')).toBeVisible();
       fireEvent.click(screen.getByRole('button', { name: 'Edit timer presets' }));
       expect(screen.getByRole('button', { name: 'Finish editing timer presets' })).toBeVisible();
@@ -290,31 +320,47 @@ describe('shared interactions', () => {
       fireEvent.change(hours, { target: { value: '8' } });
       fireEvent.change(minutes, { target: { value: '15' } });
       fireEvent.blur(minutes);
-      expect(update).toHaveBeenCalledWith(createSeedData('2026-08-12').blocks[0].id, { name: 'Focused bundle', allocationSeconds: 8.25 * 3600 });
-      await waitFor(() => expect(syncActiveBlock).toHaveBeenCalled());
+      expect(dispatch).toHaveBeenCalledWith({
+        type: 'updateBlock', id: loadDemoData('2026-08-12').blocks[0].id,
+        changes: { name: 'Focused bundle', allocationSeconds: 8.25 * 3600 },
+      });
+      fireEvent.change(screen.getByRole('spinbutton', { name: 'Fast Bundle today elapsed hours' }), { target: { value: '2' } });
+      fireEvent.change(screen.getByRole('spinbutton', { name: 'Fast Bundle today elapsed minutes' }), { target: { value: '30' } });
+      fireEvent.blur(screen.getByRole('spinbutton', { name: 'Fast Bundle today elapsed minutes' }));
+      await waitFor(() => expect(dispatch).toHaveBeenCalledWith({
+        type: 'setTimerElapsed', blockId: loadDemoData('2026-08-12').blocks[0].id, elapsedMs: 2.5 * 3_600_000,
+      }));
 
       fireEvent.change(screen.getByRole('textbox', { name: 'New block name' }), { target: { value: 'Writing' } });
       fireEvent.change(screen.getByRole('spinbutton', { name: 'New block hours' }), { target: { value: '1' } });
       fireEvent.change(screen.getByRole('spinbutton', { name: 'New block minutes' }), { target: { value: '45' } });
       fireEvent.click(screen.getByRole('button', { name: 'Add' }));
-      expect(create).toHaveBeenCalledWith('Writing', 1.75 * 3600);
+      expect(dispatch).toHaveBeenCalledWith({ type: 'createBlock', name: 'Writing', allocationSeconds: 1.75 * 3600 });
     } finally {
-      update.mockRestore();
-      create.mockRestore();
-      if (originalDoer) Object.defineProperty(window, 'doer', originalDoer);
-      else Reflect.deleteProperty(window, 'doer');
+      dispatch.mockRestore();
     }
   });
 
+  it('supports unrestricted past-date backfill but rejects future dates', () => {
+    render(<Track data={loadDemoData('2026-08-12')} timer={idleTimer} />);
+    const date = screen.getByLabelText('Select date');
+    fireEvent.change(date, { target: { value: '2024-01-03' } });
+    expect(date).toHaveValue('2024-01-03');
+    expect(screen.getByText('Timers stay with today. Return to today to start one.')).toBeVisible();
+    fireEvent.change(date, { target: { value: '2027-01-03' } });
+    expect(date).toHaveValue('2024-01-03');
+  });
+
   it('reveals the Track move composer and celebrates successful moves and Moved status', async () => {
-    const snapshot = createSeedData('2026-08-12');
-    const interviewPursuit = snapshot.pursuits.find((pursuit) => pursuit.name === 'Stay ready for interviews')!;
-    const recordedMove = { ...snapshot.moves[0], id: 'newly-recorded-move', pursuitId: interviewPursuit.id, day: snapshot.demoToday, text: 'Practiced system design' };
-    snapshot.moves.push(recordedMove);
-    const createMove = vi.spyOn(doerRepository, 'createMove').mockResolvedValue(recordedMove);
-    const setStatus = vi.spyOn(doerRepository, 'setStatus').mockResolvedValue();
+    const data = loadDemoData('2026-08-12');
+    const interviewPursuit = data.pursuits.find((pursuit) => pursuit.name === 'Stay ready for interviews')!;
+    const recordedMove = { ...data.moves[0], id: 'newly-recorded-move', pursuitId: interviewPursuit.id, day: data.today, text: 'Practiced system design' };
+    data.moves.push(recordedMove);
+    const execute = vi.spyOn(appStore, 'dispatch').mockImplementation(async (command) => (
+      command.type === 'createMove' ? recordedMove : undefined
+    ));
     try {
-      const { container } = render(<Track snapshot={snapshot} timer={idleTimer} />);
+      const { container } = render(<Track data={data} timer={idleTimer} />);
       expect(screen.queryByRole('textbox', { name: 'Record a move…' })).not.toBeInTheDocument();
       const pursuitRow = screen.getByRole('heading', { name: 'Stay ready for interviews' }).closest<HTMLElement>('.track-pursuit')!;
       fireEvent.click(within(pursuitRow).getByRole('button', { name: 'Record a move' }));
@@ -322,13 +368,17 @@ describe('shared interactions', () => {
       expect(composer).toHaveFocus();
       fireEvent.change(composer, { target: { value: 'Practiced system design' } });
       fireEvent.keyDown(composer, { key: 'Enter' });
-      expect(createMove).toHaveBeenCalledWith(expect.any(String), '2026-08-12', 'Practiced system design');
+      expect(execute).toHaveBeenCalledWith({
+        type: 'createMove', pursuitId: expect.any(String), day: '2026-08-12', text: 'Practiced system design',
+      });
       expect(screen.queryByRole('textbox', { name: 'Record a move…' })).not.toBeInTheDocument();
       await waitFor(() => expect(pursuitRow.querySelector('.move-row.just-added .move-entry-content > .move-celebration')).toBeInTheDocument());
       expect(pursuitRow.querySelector('.pursuit-heading .move-celebration')).not.toBeInTheDocument();
 
       fireEvent.click(within(pursuitRow).getByRole('button', { name: 'Moved' }));
-      await waitFor(() => expect(setStatus).toHaveBeenCalledWith(expect.any(String), '2026-08-12', 'moved'));
+      await waitFor(() => expect(execute).toHaveBeenCalledWith({
+        type: 'setStatus', pursuitId: expect.any(String), day: '2026-08-12', status: 'moved',
+      }));
       await waitFor(() => expect(pursuitRow.querySelector('.status-celebration')).toBeInTheDocument());
       expect(container.querySelectorAll('.celebration-burst i')).toHaveLength(28);
 
@@ -336,19 +386,18 @@ describe('shared interactions', () => {
       fireEvent.keyDown(screen.getByRole('textbox', { name: 'Record a move…' }), { key: 'Escape' });
       expect(screen.queryByRole('textbox', { name: 'Record a move…' })).not.toBeInTheDocument();
     } finally {
-      createMove.mockRestore();
-      setStatus.mockRestore();
+      execute.mockRestore();
     }
   });
 
   it('uses Plan ordering for Track pursuits and play buckets', () => {
-    const snapshot = createSeedData('2026-08-12');
-    snapshot.pursuits[0] = { ...snapshot.pursuits[0], sortOrder: 1 };
-    snapshot.pursuits[1] = { ...snapshot.pursuits[1], sortOrder: 0 };
-    const networkPlays = snapshot.plays.filter((item) => item.pursuitId === snapshot.pursuits[0].id);
-    snapshot.plays = [networkPlays.find((item) => item.bucket === 'later')!, networkPlays.find((item) => item.bucket === 'now')!, ...snapshot.plays.filter((item) => item.pursuitId !== snapshot.pursuits[0].id)];
-    const { container } = render(<Track snapshot={snapshot} timer={idleTimer} />);
-    expect(container.querySelector('.track-pursuit h3')).toHaveTextContent(snapshot.pursuits[1].name);
+    const data = loadDemoData('2026-08-12');
+    data.pursuits[0] = { ...data.pursuits[0], sortOrder: 1 };
+    data.pursuits[1] = { ...data.pursuits[1], sortOrder: 0 };
+    const networkPlays = data.plays.filter((item) => item.pursuitId === data.pursuits[0].id);
+    data.plays = [networkPlays.find((item) => item.bucket === 'later')!, networkPlays.find((item) => item.bucket === 'now')!, ...data.plays.filter((item) => item.pursuitId !== data.pursuits[0].id)];
+    const { container } = render(<Track data={data} timer={idleTimer} />);
+    expect(container.querySelector('.track-pursuit h3')).toHaveTextContent(data.pursuits[1].name);
     fireEvent.click(screen.getByRole('button', { name: /Build my professional network/ }));
     const playRows = [...container.querySelectorAll('.track-pursuit.expanded .peek-play')];
     expect(playRows[0]).toHaveTextContent(networkPlays.find((item) => item.bucket === 'now')!.text);
@@ -357,14 +406,14 @@ describe('shared interactions', () => {
   });
 
   it('shows and reorders the cross-pursuit What’s now list', () => {
-    const snapshot = createSeedData('2026-08-12');
-    const reorder = vi.spyOn(doerRepository, 'reorderNowPlay').mockResolvedValue();
+    const data = loadDemoData('2026-08-12');
+    const execute = vi.spyOn(appStore, 'dispatch').mockResolvedValue(undefined);
     const openPursuit = vi.fn();
-    const { container } = render(<WhatsNow snapshot={snapshot} onClose={vi.fn()} onOpenPursuit={openPursuit} />);
+    const { container } = render(<WhatsNow data={data} onClose={vi.fn()} onOpenPursuit={openPursuit} />);
     expect(screen.getByRole('dialog', { name: 'What’s now' })).toBeVisible();
     expect(screen.getByText('Build my professional network')).toHaveClass('pursuit-badge');
     fireEvent.click(screen.getByRole('button', { name: 'Build my professional network' }));
-    expect(openPursuit).toHaveBeenCalledWith(snapshot.pursuits[0].id);
+    expect(openPursuit).toHaveBeenCalledWith(data.pursuits[0].id);
     const rows = [...container.querySelectorAll('.whats-now-row')];
     expect(within(rows[0] as HTMLElement).getByRole('checkbox', { name: /Complete/ })).toHaveAttribute('aria-checked', 'false');
     const source = rows[1];
@@ -382,16 +431,16 @@ describe('shared interactions', () => {
     const drop = createEvent.drop(target, { dataTransfer });
     Object.defineProperty(drop, 'clientY', { value: 5 });
     fireEvent(target, drop);
-    const sourceId = snapshot.plays.filter((item) => item.bucket === 'now').sort((a, b) => a.nowSortOrder! - b.nowSortOrder!)[1].id;
-    expect(reorder).toHaveBeenCalledWith(sourceId, 0);
-    reorder.mockRestore();
+    const sourceId = data.plays.filter((item) => item.bucket === 'now').sort((a, b) => a.nowSortOrder! - b.nowSortOrder!)[1].id;
+    expect(execute).toHaveBeenCalledWith({ type: 'reorderNowPlay', id: sourceId, targetIndex: 0 });
+    execute.mockRestore();
   });
 
   it('shows plays completed today in a collapsed-by-default section', () => {
-    const snapshot = createSeedData('2026-08-12');
-    const completedPlay = snapshot.plays[0];
-    snapshot.plays[0] = { ...completedPlay, bucket: 'played', completedOn: snapshot.demoToday, nowSortOrder: null };
-    render(<WhatsNow snapshot={snapshot} onClose={vi.fn()} onOpenPursuit={vi.fn()} />);
+    const data = loadDemoData('2026-08-12');
+    const completedPlay = data.plays[0];
+    data.plays[0] = { ...completedPlay, bucket: 'played', completedOn: data.today, nowSortOrder: null };
+    render(<WhatsNow data={data} onClose={vi.fn()} onOpenPursuit={vi.fn()} />);
 
     const section = screen.getByRole('region', { name: 'Completed today' });
     const toggle = within(section).getByRole('button', { name: /Completed today/ });

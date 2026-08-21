@@ -1,25 +1,25 @@
 import { type DragEvent, useEffect, useMemo, useState } from 'react';
 import { ChevronDown, GripVertical, Repeat2, X } from 'lucide-react';
-import { doerRepository } from '../../data/repository';
+import { appStore } from '../app-store';
 import {
   selectCompletedPlaysForDay,
   selectNowPlaysAcrossActivePursuits,
   selectPursuitsById,
 } from '../../domain/selectors';
-import type { Play, DoerSnapshot } from '../../shared/types';
+import type { Play, DomainState } from '../../shared/types';
 import { EditableText, EmptyNote } from './ui';
 import { setRowDragPreview } from '../drag-preview';
 import { PlayCheck } from './PlayCheck';
 
 type DropEdge = 'before' | 'after';
 
-export function WhatsNow({ snapshot, onClose, onOpenPursuit }: { snapshot: DoerSnapshot; onClose: () => void; onOpenPursuit: (pursuitId: string) => void }) {
+export function WhatsNow({ data, onClose, onOpenPursuit }: { data: DomainState; onClose: () => void; onOpenPursuit: (pursuitId: string) => void }) {
   const [dropTarget, setDropTarget] = useState<{ id: string | null; edge: DropEdge } | null>(null);
   const [showCompleted, setShowCompleted] = useState(false);
-  const pursuitsById = useMemo(() => selectPursuitsById(snapshot), [snapshot]);
-  const activePursuits = useMemo(() => selectPursuitsById(snapshot, true), [snapshot]);
-  const plays = useMemo(() => selectNowPlaysAcrossActivePursuits(snapshot, snapshot.demoToday), [snapshot]);
-  const completedPlays = useMemo(() => selectCompletedPlaysForDay(snapshot, snapshot.demoToday), [snapshot]);
+  const pursuitsById = useMemo(() => selectPursuitsById(data), [data]);
+  const activePursuits = useMemo(() => selectPursuitsById(data, true), [data]);
+  const plays = useMemo(() => selectNowPlaysAcrossActivePursuits(data, data.today), [data]);
+  const completedPlays = useMemo(() => selectCompletedPlaysForDay(data, data.today), [data]);
 
   useEffect(() => {
     const closeOnEscape = (event: KeyboardEvent) => { if (event.key === 'Escape') onClose(); };
@@ -33,7 +33,7 @@ export function WhatsNow({ snapshot, onClose, onOpenPursuit }: { snapshot: DoerS
     if (!id) return;
     const sourceIndex = plays.findIndex((play) => play.id === id);
     const targetIndex = sourceIndex >= 0 && sourceIndex < rawIndex ? rawIndex - 1 : rawIndex;
-    void doerRepository.reorderNowPlay(id, targetIndex);
+    void appStore.dispatch({ type: 'reorderNowPlay', id, targetIndex });
   };
 
   return (
@@ -65,7 +65,7 @@ export function WhatsNow({ snapshot, onClose, onOpenPursuit }: { snapshot: DoerS
               play={play}
               pursuitId={pursuit.id}
               pursuitName={pursuit.name}
-              day={snapshot.demoToday}
+              day={data.today}
               dropEdge={dropTarget?.id === play.id ? dropTarget.edge : undefined}
               onDragPosition={(id, edge) => setDropTarget({ id, edge })}
               onDrop={(event, edge) => dropAt(event, index + (edge === 'after' ? 1 : 0))}
@@ -144,8 +144,8 @@ function NowPlayRow({ play, pursuitId, pursuitName, day, dropEdge, onDragPositio
         }}
         onDragEnd={onDragEnd}
       ><GripVertical size={14} aria-hidden /></span>
-      <PlayCheck play={play} onComplete={() => doerRepository.completePlay(play.id, day)} />
-      <span className="play-name"><EditableText className="play-text" value={play.text} onCommit={(text) => doerRepository.updatePlay(play.id, text)} />{play.recurrence === 'daily' && <Repeat2 className="recurring-mark" size={13} aria-label="Recurring daily" />}</span>
+      <PlayCheck play={play} onComplete={() => appStore.dispatch({ type: 'completePlay', id: play.id, day })} />
+      <span className="play-name"><EditableText className="play-text" value={play.text} onCommit={(text) => appStore.dispatch({ type: 'updatePlay', id: play.id, text })} />{play.recurrence === 'daily' && <Repeat2 className="recurring-mark" size={13} aria-label="Recurring daily" />}</span>
       <button className="pursuit-badge" title={`Open ${pursuitName} in Plan`} onClick={() => onOpenPursuit(pursuitId)}>{pursuitName}</button>
     </div>
   );

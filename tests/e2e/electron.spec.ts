@@ -1,7 +1,29 @@
 import { _electron as electron, expect, test } from '@playwright/test';
+import path from 'node:path';
+import { mkdir } from 'node:fs/promises';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { SqliteDatabase } from '../../src/main/sqlite-database';
+import { toLocalDate } from '../../src/shared/date';
+import { loadDemoFixture } from '../fixtures/demo-data';
 
-test('launches Doer and reaches all three modes plus timer controls', async () => {
-  const app = await electron.launch({ args: ['.'] });
+async function prepareFixture(directory: string): Promise<void> {
+  await mkdir(directory, { recursive: true });
+  const today = toLocalDate(new Date());
+  const { backup, data } = loadDemoFixture(today);
+  const store = new SqliteDatabase(path.join(directory, 'doer.sqlite3'));
+  store.replaceFromBackup(
+    data, backup.preferences,
+    { day: today, active: null, accumulatedMsByBlock: {}, displayMode: 'remaining', revision: 0 },
+  );
+  store.close();
+}
+
+test('launches Doer and reaches all three modes plus persistent timer controls', async ({ browserName }, testInfo) => {
+  void browserName;
+  const userData = testInfo.outputPath('user-data');
+  await prepareFixture(userData);
+  let app = await electron.launch({ args: ['.', `--doer-data-dir=${userData}`], env: { ...process.env, ELECTRON_ENABLE_LOGGING: '1' } });
   await expect.poll(() => app.windows().length).toBe(1);
   const page = app.windows()[0];
   await expect(page.getByRole('heading', { name: 'Track' })).toBeVisible();
@@ -25,6 +47,8 @@ test('launches Doer and reaches all three modes plus timer controls', async () =
   await expect(page.getByRole('heading', { name: 'Pursuit, Play, Move' })).toBeVisible();
   await page.getByRole('button', { name: 'Close onboarding' }).click();
   await page.getByRole('button', { name: 'Account menu' }).click();
+  await expect(page.getByRole('menuitem', { name: 'Import backup…' })).toBeVisible();
+  await expect(page.getByRole('menuitem', { name: 'Export backup…' })).toBeVisible();
   const appearanceSwitch = page.getByRole('switch', { name: 'Light mode' });
   await expect(appearanceSwitch).toHaveAttribute('aria-checked', 'false');
   await appearanceSwitch.click();
@@ -82,28 +106,28 @@ test('launches Doer and reaches all three modes plus timer controls', async () =
   await expect(page.getByRole('heading', { name: 'Plan' })).toBeVisible();
   await expect(page.getByRole('textbox', { name: 'Edit Build my professional network' })).toBeVisible();
   await page.screenshot({ path: test.info().outputPath('plan.png') });
-  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.webContents.send('app:navigate', 'review'));
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.webContents.send('app:event', { type: 'navigate', mode: 'review' }));
   await expect(page.getByRole('heading', { name: 'Review' })).toBeVisible();
   await page.getByRole('button', { name: 'Daily' }).click();
   await expect(page.getByRole('table', { name: 'Daily pursuit review' })).toBeVisible();
   await page.screenshot({ path: test.info().outputPath('review-daily-matrix.png') });
-  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.webContents.send('app:navigate', 'track'));
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.webContents.send('app:event', { type: 'navigate', mode: 'track' }));
   await expect(page.getByRole('heading', { name: 'Track' })).toBeVisible();
   await app.evaluate(async ({ BrowserWindow }) => {
     const window = BrowserWindow.getAllWindows()[0];
-    await window?.webContents.executeJavaScript(`window.doer.timer.start({ id: 'e2e', name: 'Interview Prep', allocationSeconds: 3600 })`);
+    await window?.webContents.executeJavaScript(`window.doer.dispatch({ type: 'startTimer', blockId: '00000000-0000-4003-8000-000000000004' })`);
   });
   await expect(page.getByText('Interview Prep', { exact: true }).first()).toBeVisible();
   await expect(page.locator('.clock-value')).toBeVisible();
   await page.screenshot({ path: test.info().outputPath('track-timer.png') });
   await app.evaluate(async ({ BrowserWindow }) => {
     const window = BrowserWindow.getAllWindows()[0];
-    await window?.webContents.executeJavaScript(`window.doer.timer.setDisplayMode('elapsed').then(() => window.doer.timer.pause())`);
+    await window?.webContents.executeJavaScript(`window.doer.dispatch({ type: 'setTimerDisplayMode', mode: 'elapsed' }).then(() => window.doer.dispatch({ type: 'pauseTimer' }))`);
   });
   await expect(page.getByLabel('Resume timer')).toBeVisible();
   await app.evaluate(async ({ BrowserWindow }) => {
     const window = BrowserWindow.getAllWindows()[0];
-    await window?.webContents.executeJavaScript(`window.doer.timer.stop().then(() => {
+    await window?.webContents.executeJavaScript(`window.doer.dispatch({ type: 'stopTimer' }).then(() => {
       document.querySelector('.pursuit-expand')?.click();
       document.querySelector('.status-control .moved')?.click();
     })`);
@@ -112,5 +136,82 @@ test('launches Doer and reaches all three modes plus timer controls', async () =
   await expect(page.getByText('Plays').first()).toBeVisible();
   await expect(page.getByRole('checkbox', { name: /Complete/ }).first()).toBeVisible();
   await page.screenshot({ path: test.info().outputPath('track.png') });
+  await app.evaluate(async ({ BrowserWindow }) => {
+    const window = BrowserWindow.getAllWindows()[0];
+    await window?.webContents.executeJavaScript(`window.doer.dispatch({ type: 'startTimer', blockId: '00000000-0000-4003-8000-000000000004' })`);
+  });
   await app.close();
+
+  app = await electron.launch({ args: ['.', `--doer-data-dir=${userData}`], env: { ...process.env, ELECTRON_ENABLE_LOGGING: '1' } });
+  await expect.poll(() => app.windows().length).toBe(1);
+  const restoredPage = app.windows()[0];
+  await expect(restoredPage.getByText('Interview Prep', { exact: true }).first()).toBeVisible();
+  await expect(restoredPage.getByLabel('Pause timer')).toBeVisible();
+  await expect(restoredPage.locator('html')).toHaveAttribute('data-palette', 'moss');
+  await app.close();
+});
+
+test('a brand-new database starts empty and persists onboarding completion', async ({ browserName }, testInfo) => {
+  void browserName;
+  const userData = testInfo.outputPath('empty-user-data');
+  await mkdir(userData, { recursive: true });
+  let app = await electron.launch({ args: ['.', `--doer-data-dir=${userData}`], env: { ...process.env, ELECTRON_ENABLE_LOGGING: '1' } });
+  await expect.poll(() => app.windows().length).toBe(1);
+  let page = app.windows()[0];
+  const onboarding = page.getByRole('dialog', { name: 'Notice what actually moves' });
+  await expect(onboarding).toBeVisible();
+  await expect(page.getByText('Nothing to track yet')).toBeVisible();
+  await expect(page.getByText('No timer presets')).toBeVisible();
+  await onboarding.getByRole('button', { name: 'Close onboarding' }).click();
+  await expect(onboarding).toBeHidden();
+  await app.close();
+
+  app = await electron.launch({ args: ['.', `--doer-data-dir=${userData}`], env: { ...process.env, ELECTRON_ENABLE_LOGGING: '1' } });
+  await expect.poll(() => app.windows().length).toBe(1);
+  page = app.windows()[0];
+  const reopenedOnboarding = page.getByRole('dialog', { name: 'Notice what actually moves' });
+  await expect(reopenedOnboarding).toBeVisible();
+  await reopenedOnboarding.getByRole('button', { name: 'Go to step 6: Find patterns, not a score' }).click();
+  await page.getByRole('dialog', { name: 'Find patterns, not a score' }).getByRole('button', { name: 'Start with Plan' }).click();
+  await expect(reopenedOnboarding).toBeHidden();
+  await app.close();
+
+  app = await electron.launch({ args: ['.', `--doer-data-dir=${userData}`], env: { ...process.env, ELECTRON_ENABLE_LOGGING: '1' } });
+  await expect.poll(() => app.windows().length).toBe(1);
+  page = app.windows()[0];
+  await expect(page.getByRole('dialog', { name: 'Notice what actually moves' })).toBeHidden();
+  await app.close();
+});
+
+test('the packaged app opens and normalizes persisted SQLite state', async ({ browserName }, testInfo) => {
+  void browserName;
+  const userData = testInfo.outputPath('packaged-user-data');
+  const executablePath = path.resolve('out/Doer-darwin-arm64/Doer.app/Contents/MacOS/Doer');
+  await mkdir(userData, { recursive: true });
+  await prepareFixture(userData);
+  const databasePath = path.join(userData, 'doer.sqlite3');
+  const seededStore = new SqliteDatabase(databasePath);
+  const staleDay = new Date();
+  staleDay.setDate(staleDay.getDate() - 1);
+  seededStore.saveTimer({
+    day: toLocalDate(staleDay),
+    active: {
+      id: '00000000-0000-4003-8000-000000000004', name: 'Interview Prep',
+      allocationSeconds: 3600, phase: 'paused', startedAtMs: null,
+    },
+    accumulatedMsByBlock: { '00000000-0000-4003-8000-000000000004': 1_800_000 },
+    displayMode: 'elapsed', revision: 1,
+  });
+  seededStore.close();
+
+  const child = spawn(executablePath, [`--doer-data-dir=${userData}`], { stdio: 'ignore' });
+  await expect.poll(() => {
+    const store = new SqliteDatabase(databasePath);
+    const timer = store.loadTimer(toLocalDate(new Date()));
+    store.close();
+    return { day: timer.day, elapsed: timer.accumulatedMsByBlock };
+  }, { timeout: 15_000 }).toEqual({ day: toLocalDate(new Date()), elapsed: {} });
+  expect(child.exitCode).toBeNull();
+  child.kill('SIGTERM');
+  await once(child, 'exit');
 });

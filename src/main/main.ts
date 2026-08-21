@@ -1,20 +1,28 @@
 import path from 'node:path';
-import { app, BrowserWindow, ipcMain, Menu, nativeImage, nativeTheme, Tray } from 'electron';
-import type { Appearance, ColorTheme, Mode, TimerBlockMeta, TimerDisplayMode, TimerSnapshot } from '../shared/types';
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, powerMonitor, Tray } from 'electron';
+import { APP_CHANNELS } from '../shared/api';
+import type { AppEvent } from '../shared/api';
+import type { AppPreferences, BackupActionResult, Mode, TimerState } from '../shared/types';
 import { formatMenuBarRemaining } from '../shared/menu-timer';
-import { TimerController } from './timer-controller';
+import { toLocalDate } from '../shared/date';
+import { AppService } from './app-service';
 
 declare const MAIN_WINDOW_VITE_DEV_SERVER_URL: string | undefined;
 declare const MAIN_WINDOW_VITE_NAME: string;
+
+const dataDirectoryArgument = process.argv.find((argument) => argument.startsWith('--doer-data-dir='));
+if (dataDirectoryArgument) app.setPath('userData', path.resolve(dataDirectoryArgument.slice('--doer-data-dir='.length)));
 
 let mainWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let quitting = false;
 let trayTimerInterval: ReturnType<typeof setInterval> | null = null;
+let rolloverTimeout: ReturnType<typeof setTimeout> | null = null;
+let appService: AppService;
 
-const timerController = new TimerController(Date.now, (snapshot) => {
-  broadcastTimer(snapshot);
-});
+const backgrounds: Record<AppPreferences['appearance'], string> = {
+  dark: '#101012dd', light: '#f5f5f6dd',
+};
 
 function preloadPath(): string {
   return path.join(__dirname, 'preload.js');
@@ -44,7 +52,7 @@ function createMainWindow(): BrowserWindow {
     trafficLightPosition: { x: 18, y: 18 },
     vibrancy: 'under-window',
     visualEffectState: 'active',
-    backgroundColor: '#12141bdd',
+    backgroundColor: backgrounds[appService.getPreferences().appearance],
     webPreferences: {
       preload: preloadPath(),
       contextIsolation: true,
@@ -83,35 +91,41 @@ function showMain(mode: Mode = 'track'): void {
   if (mainWindow.isMinimized()) mainWindow.restore();
   mainWindow.show();
   mainWindow.focus();
-  mainWindow.webContents.send('app:navigate', mode);
+  mainWindow.webContents.send(APP_CHANNELS.event, { type: 'navigate', mode } satisfies AppEvent);
 }
 
-function broadcastTimer(snapshot: TimerSnapshot): void {
-  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('timer:snapshot', snapshot);
-  syncTrayTimer(snapshot);
+function broadcast(event: AppEvent): void {
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(APP_CHANNELS.event, event);
+  if (event.type === 'timerChanged') syncTrayTimer(event.timer);
+  if (event.type === 'preferencesChanged') applyNativePreferences(event.preferences);
 }
 
-function updateTrayTimerTitle(snapshot = timerController.getSnapshot()): void {
+function applyNativePreferences(preferences: AppPreferences): void {
+  nativeTheme.themeSource = preferences.appearance;
+  mainWindow?.setBackgroundColor(backgrounds[preferences.appearance]);
+}
+
+function updateTrayTimerTitle(state = appService.getTimerState()): void {
   if (!tray) return;
-  const active = snapshot.active;
+  const active = state.active;
   if (!active) {
     tray.setTitle('');
     tray.setToolTip('Doer');
     return;
   }
-  const remainingMs = active.allocationSeconds * 1000 - timerController.getElapsedMs(active.id);
+  const remainingMs = active.allocationSeconds * 1000 - appService.getTimerElapsedMs(active.id);
   const remaining = formatMenuBarRemaining(remainingMs);
   tray.setTitle(remaining, { fontType: 'monospacedDigit' });
   tray.setToolTip(`${active.name} — ${remaining} remaining`);
 }
 
-function syncTrayTimer(snapshot: TimerSnapshot): void {
-  updateTrayTimerTitle(snapshot);
+function syncTrayTimer(state: TimerState): void {
+  updateTrayTimerTitle(state);
   if (trayTimerInterval) {
     clearInterval(trayTimerInterval);
     trayTimerInterval = null;
   }
-  if (snapshot.active?.phase === 'running') {
+  if (state.active?.phase === 'running') {
     trayTimerInterval = setInterval(() => updateTrayTimerTitle(), 500);
   }
 }
@@ -127,6 +141,13 @@ function installMenu(): void {
         { role: 'hideOthers' },
         { type: 'separator' },
         { role: 'quit' },
+      ],
+    },
+    {
+      label: 'File',
+      submenu: [
+        { label: 'Import Backup…', accelerator: 'CommandOrControl+Shift+I', click: () => { void importBackup(); } },
+        { label: 'Export Backup…', accelerator: 'CommandOrControl+Shift+E', click: () => { void exportBackup(); } },
       ],
     },
     { label: 'Edit', submenu: [{ role: 'undo' }, { role: 'redo' }, { type: 'separator' }, { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'selectAll' }] },
@@ -145,28 +166,83 @@ function installMenu(): void {
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
 
-function installIpc(): void {
-  ipcMain.handle('app:set-appearance', (_event, appearance: Appearance, colorTheme: ColorTheme) => {
-    if (appearance !== 'dark' && appearance !== 'light') throw new Error('Unsupported appearance');
-    if (!['ember', 'saffron', 'moss', 'cornflower'].includes(colorTheme)) throw new Error('Unsupported color theme');
-    nativeTheme.themeSource = appearance;
-    const backgrounds: Record<Appearance, Record<ColorTheme, string>> = {
-      dark: { ember: '#101012dd', saffron: '#101012dd', moss: '#101012dd', cornflower: '#101012dd' },
-      light: { ember: '#f5f5f6dd', saffron: '#f5f5f6dd', moss: '#f5f5f6dd', cornflower: '#f5f5f6dd' },
-    };
-    mainWindow?.setBackgroundColor(backgrounds[appearance][colorTheme]);
+function backupFilename(now = new Date()): string {
+  const date = toLocalDate(now);
+  const time = `${String(now.getHours()).padStart(2, '0')}${String(now.getMinutes()).padStart(2, '0')}`;
+  return `doer-backup-${date}-${time}.json`;
+}
+
+async function exportBackup(): Promise<BackupActionResult> {
+  const result = await dialog.showSaveDialog(mainWindow!, {
+    title: 'Export Doer Backup',
+    defaultPath: path.join(app.getPath('documents'), backupFilename()),
+    filters: [{ name: 'JSON', extensions: ['json'] }],
   });
-  ipcMain.handle('timer:get', () => timerController.getSnapshot());
-  ipcMain.handle('timer:start', (_event, block: TimerBlockMeta) => timerController.start(block));
-  ipcMain.handle('timer:pause', () => timerController.pause());
-  ipcMain.handle('timer:resume', () => timerController.resume());
-  ipcMain.handle('timer:stop', () => timerController.stop());
-  ipcMain.handle('timer:mode', (_event, mode: TimerDisplayMode) => timerController.setDisplayMode(mode));
-  ipcMain.handle('timer:sync-block', (_event, block: TimerBlockMeta) => timerController.syncActiveBlock(block));
+  if (result.canceled || !result.filePath) return { status: 'cancelled' };
+  try {
+    await appService.exportBackup(result.filePath);
+    return { status: 'completed', path: result.filePath, summary: appService.backupSummary(appService.currentBackup()) };
+  } catch (error) {
+    await dialog.showErrorBox('Could not export backup', error instanceof Error ? error.message : String(error));
+    return { status: 'cancelled' };
+  }
+}
+
+async function importBackup(): Promise<BackupActionResult> {
+  const result = await dialog.showOpenDialog(mainWindow!, {
+    title: 'Import Doer Backup', properties: ['openFile'], filters: [{ name: 'JSON', extensions: ['json'] }],
+  });
+  if (result.canceled || !result.filePaths[0]) return { status: 'cancelled' };
+  const filePath = result.filePaths[0];
+  try {
+    const incoming = await appService.readBackup(filePath);
+    const summary = appService.backupSummary(incoming);
+    const confirmation = await dialog.showMessageBox(mainWindow!, {
+      type: 'warning',
+      title: 'Replace local data?',
+      message: 'Importing this backup will replace all local Doer data.',
+      detail: `${summary.pursuits} pursuits, ${summary.plays} plays, ${summary.moves} moves, ${summary.statuses} statuses, and ${summary.blocks} timer presets will be imported. A recovery backup will be created first.`,
+      buttons: ['Cancel', 'Replace and Import'], defaultId: 0, cancelId: 0,
+    });
+    if (confirmation.response !== 1) return { status: 'cancelled' };
+    const backupPath = await appService.importBackup(incoming);
+    await dialog.showMessageBox(mainWindow!, {
+      type: 'info', title: 'Backup imported', message: 'Your Doer backup was imported.',
+      detail: `The previous data was backed up to:\n${backupPath}`, buttons: ['OK'],
+    });
+    return { status: 'completed', path: filePath, summary };
+  } catch (error) {
+    dialog.showErrorBox('Could not import backup', error instanceof Error ? error.message : String(error));
+    return { status: 'cancelled' };
+  }
+}
+
+function installIpc(): void {
+  ipcMain.handle(APP_CHANNELS.bootstrap, () => appService.bootstrap());
+  ipcMain.handle(APP_CHANNELS.dispatch, (_event, command: unknown) => appService.dispatchFromIpc(command));
+  ipcMain.handle(APP_CHANNELS.importBackup, () => importBackup());
+  ipcMain.handle(APP_CHANNELS.exportBackup, () => exportBackup());
+}
+
+function scheduleRollover(): void {
+  if (rolloverTimeout) clearTimeout(rolloverTimeout);
+  const now = new Date();
+  const next = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 0, 0, 50);
+  rolloverTimeout = setTimeout(() => {
+    appService.setToday(toLocalDate(new Date()));
+    scheduleRollover();
+  }, Math.max(1, next.getTime() - now.getTime()));
 }
 
 app.whenReady().then(() => {
-  nativeTheme.themeSource = 'dark';
+  const today = toLocalDate(new Date());
+  appService = new AppService({
+    databasePath: path.join(app.getPath('userData'), 'doer.sqlite3'),
+    userDataPath: app.getPath('userData'),
+    today,
+  });
+  appService.subscribe(broadcast);
+  applyNativePreferences(appService.getPreferences());
   if (process.platform === 'darwin' && app.dock) {
     app.setActivationPolicy('regular');
     void app.dock.show().catch((error) => console.error('Doer could not show its Dock icon:', error));
@@ -176,7 +252,7 @@ app.whenReady().then(() => {
   mainWindow = createMainWindow();
 
   tray = new Tray(createTrayImage());
-  syncTrayTimer(timerController.getSnapshot());
+  syncTrayTimer(appService.getTimerState());
   tray.setIgnoreDoubleClickEvents(true);
   tray.on('click', () => showMain('track'));
   tray.on('right-click', () => {
@@ -187,11 +263,18 @@ app.whenReady().then(() => {
     ]);
     tray?.popUpContextMenu(menu);
   });
+  powerMonitor.on('resume', () => {
+    appService.setToday(toLocalDate(new Date()));
+    scheduleRollover();
+  });
+  scheduleRollover();
 });
 
 app.on('activate', () => showMain('track'));
 app.on('before-quit', () => {
   quitting = true;
   if (trayTimerInterval) clearInterval(trayTimerInterval);
+  if (rolloverTimeout) clearTimeout(rolloverTimeout);
 });
+app.on('will-quit', () => appService?.close());
 app.on('window-all-closed', () => undefined);

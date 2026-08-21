@@ -13,7 +13,7 @@
     "lint": "eslint .",
     "test": "vitest run",
     "test:watch": "vitest",
-    "test:e2e": "playwright test",
+    "test:e2e": "npm run package && vite build --config vite.renderer.config.ts --outDir .vite/renderer/main_window && playwright test",
     "verify": "npm run typecheck && npm run lint && npm run test"
   },
   "author": "Kiarash",

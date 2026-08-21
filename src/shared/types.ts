@@ -50,9 +50,10 @@ export interface Block extends EntityBase {
   sortOrder: number;
 }
 
-export interface DoerSnapshot {
-  demoToday: LocalDate;
-  minDay: LocalDate;
+export interface DomainState {
+  revision: number;
+  today: LocalDate;
+  earliestRecordedDay: LocalDate;
   pursuits: Pursuit[];
   plays: Play[];
   moves: Move[];
@@ -60,30 +61,10 @@ export interface DoerSnapshot {
   blocks: Block[];
 }
 
-export interface DoerRepository {
-  getSnapshot(): DoerSnapshot;
-  subscribe(listener: () => void): () => void;
-  createPursuit(name: string): Promise<Pursuit>;
-  renamePursuit(id: string, name: string): Promise<void>;
-  reorderPursuit(id: string, targetIndex: number): Promise<void>;
-  setPursuitArchived(id: string, archived: boolean): Promise<void>;
-  deletePursuit(id: string): Promise<void>;
-  createPlay(pursuitId: string, text: string, bucket: PlayBucket): Promise<Play>;
-  updatePlay(id: string, text: string): Promise<void>;
-  movePlay(id: string, bucket: PlayBucket): Promise<void>;
-  reorderPlay(id: string, bucket: PlayBucket, targetIndex: number): Promise<void>;
-  reorderPlayForDay(id: string, day: LocalDate, bucket: PlayBucket, targetIndex: number): Promise<void>;
-  reorderNowPlay(id: string, targetIndex: number): Promise<void>;
-  deletePlay(id: string): Promise<void>;
-  setPlayRecurrence(id: string, recurrence: PlayRecurrence): Promise<void>;
-  completePlay(id: string, day: LocalDate): Promise<void>;
-  setStatus(pursuitId: string, day: LocalDate, status: StatusValue): Promise<void>;
-  createMove(pursuitId: string, day: LocalDate, text: string): Promise<Move>;
-  updateMove(id: string, text: string): Promise<void>;
-  deleteMove(id: string): Promise<void>;
-  createBlock(name: string, allocationSeconds: number): Promise<Block>;
-  updateBlock(id: string, changes: Pick<Block, 'name' | 'allocationSeconds'>): Promise<void>;
-  deleteBlock(id: string): Promise<void>;
+export interface AppPreferences {
+  appearance: Appearance;
+  colorTheme: ColorTheme;
+  onboardingCompleted: boolean;
 }
 
 export type TimerPhase = 'running' | 'paused';
@@ -100,30 +81,75 @@ export interface ActiveTimer extends TimerBlockMeta {
   startedAtMs: number | null;
 }
 
-export interface TimerSnapshot {
+export interface TimerState {
+  day: LocalDate;
   active: ActiveTimer | null;
   accumulatedMsByBlock: Record<string, number>;
   displayMode: TimerDisplayMode;
   revision: number;
 }
 
-export interface TimerBridge {
-  getSnapshot(): Promise<TimerSnapshot>;
-  subscribe(listener: (snapshot: TimerSnapshot) => void): () => void;
-  start(block: TimerBlockMeta): Promise<TimerSnapshot>;
-  pause(): Promise<TimerSnapshot>;
-  resume(): Promise<TimerSnapshot>;
-  stop(): Promise<TimerSnapshot>;
-  setDisplayMode(mode: TimerDisplayMode): Promise<TimerSnapshot>;
-  syncActiveBlock(block: TimerBlockMeta): Promise<TimerSnapshot>;
+export interface PortableTimerState {
+  day: LocalDate;
+  activeBlockId: string | null;
+  phase: TimerPhase | null;
+  elapsedMsByBlock: Record<string, number>;
+  displayMode: TimerDisplayMode;
 }
 
-export interface AppBridge {
-  onNavigate(listener: (mode: Mode) => void): () => void;
-  setAppearance(appearance: Appearance, colorTheme: ColorTheme): Promise<void>;
+export interface DoerBackupV1 {
+  format: 'doer.backup';
+  version: 1;
+  exportedAt: string;
+  data: {
+    pursuits: Pursuit[];
+    plays: Play[];
+    moves: Move[];
+    statuses: DailyStatus[];
+    blocks: Block[];
+  };
+  preferences: AppPreferences;
+  timer: PortableTimerState;
 }
 
-export interface DoerBridge {
-  timer: TimerBridge;
-  app: AppBridge;
+export interface BackupSummary {
+  pursuits: number;
+  plays: number;
+  moves: number;
+  statuses: number;
+  blocks: number;
 }
+
+export type BackupActionResult =
+  | { status: 'cancelled' }
+  | { status: 'completed'; path: string; summary: BackupSummary };
+
+export interface DomainCommandMap {
+  createPursuit: { input: { name: string }; result: Pursuit };
+  renamePursuit: { input: { id: string; name: string }; result: void };
+  reorderPursuit: { input: { id: string; targetIndex: number }; result: void };
+  setPursuitArchived: { input: { id: string; archived: boolean }; result: void };
+  deletePursuit: { input: { id: string }; result: void };
+  createPlay: { input: { pursuitId: string; text: string; bucket: PlayBucket }; result: Play };
+  updatePlay: { input: { id: string; text: string }; result: void };
+  movePlay: { input: { id: string; bucket: PlayBucket }; result: void };
+  reorderPlay: { input: { id: string; bucket: PlayBucket; targetIndex: number }; result: void };
+  reorderPlayForDay: { input: { id: string; day: LocalDate; bucket: PlayBucket; targetIndex: number }; result: void };
+  reorderNowPlay: { input: { id: string; targetIndex: number }; result: void };
+  deletePlay: { input: { id: string }; result: void };
+  setPlayRecurrence: { input: { id: string; recurrence: PlayRecurrence }; result: void };
+  completePlay: { input: { id: string; day: LocalDate }; result: void };
+  setStatus: { input: { pursuitId: string; day: LocalDate; status: StatusValue }; result: void };
+  createMove: { input: { pursuitId: string; day: LocalDate; text: string }; result: Move };
+  updateMove: { input: { id: string; text: string }; result: void };
+  deleteMove: { input: { id: string }; result: void };
+  createBlock: { input: { name: string; allocationSeconds: number }; result: Block };
+  updateBlock: { input: { id: string; changes: Pick<Block, 'name' | 'allocationSeconds'> }; result: void };
+  deleteBlock: { input: { id: string }; result: void };
+}
+
+export type DomainCommand = {
+  [Type in keyof DomainCommandMap]: { type: Type } & DomainCommandMap[Type]['input'];
+}[keyof DomainCommandMap];
+
+export type DomainCommandResult<C extends DomainCommand> = DomainCommandMap[C['type']]['result'];

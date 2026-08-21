@@ -1,29 +1,17 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import type { Appearance, ColorTheme, DoerBridge, Mode, TimerBlockMeta, TimerDisplayMode, TimerSnapshot } from '../shared/types';
+import { APP_CHANNELS } from '../shared/api';
+import type { AppCommand, AppCommandResult, AppEvent, AppState, DoerBridge } from '../shared/api';
 
 const bridge: DoerBridge = {
-  timer: {
-    getSnapshot: () => ipcRenderer.invoke('timer:get') as Promise<TimerSnapshot>,
-    start: (block: TimerBlockMeta) => ipcRenderer.invoke('timer:start', block) as Promise<TimerSnapshot>,
-    pause: () => ipcRenderer.invoke('timer:pause') as Promise<TimerSnapshot>,
-    resume: () => ipcRenderer.invoke('timer:resume') as Promise<TimerSnapshot>,
-    stop: () => ipcRenderer.invoke('timer:stop') as Promise<TimerSnapshot>,
-    setDisplayMode: (mode: TimerDisplayMode) => ipcRenderer.invoke('timer:mode', mode) as Promise<TimerSnapshot>,
-    syncActiveBlock: (block: TimerBlockMeta) => ipcRenderer.invoke('timer:sync-block', block) as Promise<TimerSnapshot>,
-    subscribe: (listener: (snapshot: TimerSnapshot) => void) => {
-      const handler = (_event: Electron.IpcRendererEvent, snapshot: TimerSnapshot) => listener(snapshot);
-      ipcRenderer.on('timer:snapshot', handler);
-      return () => ipcRenderer.removeListener('timer:snapshot', handler);
-    },
+  bootstrap: () => ipcRenderer.invoke(APP_CHANNELS.bootstrap) as Promise<AppState>,
+  dispatch: <C extends AppCommand>(command: C) => ipcRenderer.invoke(APP_CHANNELS.dispatch, command) as Promise<AppCommandResult<C>>,
+  subscribe: (listener: (event: AppEvent) => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, event: AppEvent) => listener(event);
+    ipcRenderer.on(APP_CHANNELS.event, handler);
+    return () => ipcRenderer.removeListener(APP_CHANNELS.event, handler);
   },
-  app: {
-    setAppearance: (appearance: Appearance, colorTheme: ColorTheme) => ipcRenderer.invoke('app:set-appearance', appearance, colorTheme) as Promise<void>,
-    onNavigate: (listener: (mode: Mode) => void) => {
-      const handler = (_event: Electron.IpcRendererEvent, mode: Mode) => listener(mode);
-      ipcRenderer.on('app:navigate', handler);
-      return () => ipcRenderer.removeListener('app:navigate', handler);
-    },
-  },
+  importBackup: () => ipcRenderer.invoke(APP_CHANNELS.importBackup),
+  exportBackup: () => ipcRenderer.invoke(APP_CHANNELS.exportBackup),
 };
 
 contextBridge.exposeInMainWorld('doer', bridge);

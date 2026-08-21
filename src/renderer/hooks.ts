@@ -1,33 +1,32 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
-import { doerRepository } from '../data/repository';
-import type { TimerSnapshot } from '../shared/types';
+import { appStore } from './app-store';
+import type { AppPreferences, TimerState } from '../shared/types';
 
-const emptyTimer: TimerSnapshot = {
-  active: null,
-  accumulatedMsByBlock: {},
-  displayMode: 'remaining',
-  revision: 0,
-};
-
-export function useDoerSnapshot() {
-  return useSyncExternalStore(doerRepository.subscribe, doerRepository.getSnapshot, doerRepository.getSnapshot);
+export async function initializeRendererState(): Promise<void> {
+  await appStore.initialize();
 }
 
-export function useTimerSnapshot(): TimerSnapshot {
-  const [snapshot, setSnapshot] = useState<TimerSnapshot>(emptyTimer);
-  useEffect(() => {
-    let alive = true;
-    void window.doer.timer.getSnapshot().then((next) => { if (alive) setSnapshot(next); });
-    const unsubscribe = window.doer.timer.subscribe(setSnapshot);
-    return () => { alive = false; unsubscribe(); };
-  }, []);
-  return snapshot;
+export function usePreferences(): [AppPreferences, (next: AppPreferences) => void] {
+  const value = useSyncExternalStore(
+    appStore.subscribe,
+    appStore.getPreferences,
+    appStore.getPreferences,
+  );
+  return [value, (next) => appStore.setPreferences(next)];
 }
 
-export function elapsedFor(snapshot: TimerSnapshot, blockId: string, now = Date.now()): number {
-  const accumulated = snapshot.accumulatedMsByBlock[blockId] ?? 0;
-  if (snapshot.active?.id === blockId && snapshot.active.phase === 'running' && snapshot.active.startedAtMs !== null) {
-    return accumulated + Math.max(0, now - snapshot.active.startedAtMs);
+export function useDomainState() {
+  return useSyncExternalStore(appStore.subscribe, appStore.getDomain, appStore.getDomain);
+}
+
+export function useTimerState(): TimerState {
+  return useSyncExternalStore(appStore.subscribe, appStore.getTimer, appStore.getTimer);
+}
+
+export function elapsedFor(state: TimerState, blockId: string, now = Date.now()): number {
+  const accumulated = state.accumulatedMsByBlock[blockId] ?? 0;
+  if (state.active?.id === blockId && state.active.phase === 'running' && state.active.startedAtMs !== null) {
+    return accumulated + Math.max(0, now - state.active.startedAtMs);
   }
   return accumulated;
 }
