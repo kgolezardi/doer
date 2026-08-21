@@ -10,6 +10,7 @@ import {
 import type { Play, PlayBucket, DomainState, Pursuit } from '../../shared/types';
 import { EditableText, EmptyState, InlineInput, Segment } from './ui';
 import { setRowDragPreview } from '../drag-preview';
+import { useDragAutoScroll } from '../drag-auto-scroll';
 import { PlayCheck } from './PlayCheck';
 
 const pursuitPaneMin = 240;
@@ -127,6 +128,8 @@ function BucketSection({ data, pursuitId, bucket, title }: { data: DomainState; 
 }
 
 function PursuitsDefine({ data, selectedPursuitId }: { data: DomainState; selectedPursuitId?: string }) {
+  const pursuitAutoScroll = useDragAutoScroll<HTMLDivElement>();
+  const playAutoScroll = useDragAutoScroll<HTMLDivElement>();
   const pursuits = useMemo(() => selectPursuits(data), [data]);
   const initialPursuit = pursuits.find((item) => item.id === selectedPursuitId);
   const [showArchived, setShowArchived] = useState(Boolean(initialPursuit?.archivedAt));
@@ -206,6 +209,7 @@ function PursuitsDefine({ data, selectedPursuitId }: { data: DomainState; select
         </div>
         <div
           className="master-list"
+          {...pursuitAutoScroll}
           onDragOver={(event) => {
             event.preventDefault();
             event.dataTransfer.dropEffect = 'move';
@@ -296,7 +300,7 @@ function PursuitsDefine({ data, selectedPursuitId }: { data: DomainState; select
                 }}><Trash2 size={15} /></button>
               </div>
             </div>
-            <div className="bucket-sections scroll-pane">
+            <div className="bucket-sections scroll-pane" {...playAutoScroll}>
               <BucketSection data={data} pursuitId={selected.id} bucket="now" title="Now" />
               <BucketSection data={data} pursuitId={selected.id} bucket="later" title="Later" />
               <BucketSection data={data} pursuitId={selected.id} bucket="played" title="Played" />

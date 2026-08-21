@@ -1,5 +1,5 @@
-import type { LocalDate, Play, PlayBucket, PlayRecurrence } from '../shared/types';
-import { compareNowPlayOrder, comparePlayOrder } from './order';
+import type { LocalDate, Play, PlayBucket, PlayRecurrence, Pursuit } from '../shared/types';
+import { compareNowPlayOrder, comparePlayOrder, comparePursuitOrder } from './order';
 
 export function effectivePlayBucket(play: Play, day: LocalDate): PlayBucket {
   if (play.recurrence === 'daily' && play.bucket !== 'played' && play.completedOn === day) return 'played';
@@ -98,6 +98,34 @@ export function reorderNowPlays(
     nowSortOrder: orders.get(item.id)!,
     updatedAt,
   } : item);
+}
+
+export function sortNowPlaysByPursuit(
+  plays: Play[],
+  pursuits: Pursuit[],
+  updatedAt: string,
+): Play[] {
+  const pursuitRanks = new Map(
+    pursuits
+      .filter((pursuit) => !pursuit.deletedAt)
+      .sort(comparePursuitOrder)
+      .map((pursuit, index) => [pursuit.id, index]),
+  );
+  const nowPlays = plays
+    .filter((play) => !play.deletedAt && play.bucket === 'now')
+    .sort((a, b) => (
+      (pursuitRanks.get(a.pursuitId) ?? Number.MAX_SAFE_INTEGER)
+      - (pursuitRanks.get(b.pursuitId) ?? Number.MAX_SAFE_INTEGER)
+      || comparePlayOrder(a, b)
+    ));
+  const orders = new Map(nowPlays.map((play, index) => [play.id, index]));
+
+  return plays.map((play) => {
+    const nextOrder = orders.get(play.id);
+    return nextOrder !== undefined && play.nowSortOrder !== nextOrder
+      ? { ...play, nowSortOrder: nextOrder, updatedAt }
+      : play;
+  });
 }
 
 export function completePlay(

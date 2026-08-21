@@ -1,5 +1,5 @@
 import { type DragEvent, useEffect, useMemo, useState } from 'react';
-import { ChevronDown, GripVertical, Repeat2, X } from 'lucide-react';
+import { ChevronDown, GripVertical, ListTree, Repeat2, X } from 'lucide-react';
 import { appStore } from '../app-store';
 import {
   selectCompletedPlaysForDay,
@@ -9,11 +9,13 @@ import {
 import type { Play, DomainState } from '../../shared/types';
 import { EditableText, EmptyNote } from './ui';
 import { setRowDragPreview } from '../drag-preview';
+import { useDragAutoScroll } from '../drag-auto-scroll';
 import { PlayCheck } from './PlayCheck';
 
 type DropEdge = 'before' | 'after';
 
 export function WhatsNow({ data, onClose, onOpenPursuit }: { data: DomainState; onClose: () => void; onOpenPursuit: (pursuitId: string) => void }) {
+  const autoScroll = useDragAutoScroll<HTMLDivElement>();
   const [dropTarget, setDropTarget] = useState<{ id: string | null; edge: DropEdge } | null>(null);
   const [showCompleted, setShowCompleted] = useState(false);
   const pursuitsById = useMemo(() => selectPursuitsById(data), [data]);
@@ -41,10 +43,24 @@ export function WhatsNow({ data, onClose, onOpenPursuit }: { data: DomainState; 
       <section className="whats-now-panel" role="dialog" aria-modal="true" aria-labelledby="whats-now-title">
         <header className="whats-now-header">
           <div><h2 id="whats-now-title">What’s now</h2></div>
-          <div className="whats-now-header-actions"><span>{plays.length} play{plays.length === 1 ? '' : 's'}</span><button className="icon-button" aria-label="Close What’s now" onClick={onClose} autoFocus><X size={16} /></button></div>
+          <div className="whats-now-header-actions">
+            <span>{plays.length} play{plays.length === 1 ? '' : 's'}</span>
+            <button
+              className="icon-button"
+              aria-label="Sort plays by pursuit"
+              title="Sort by pursuit"
+              onClick={() => {
+                if (window.confirm('Sort What’s now by pursuit? This will replace your current manual order.')) {
+                  void appStore.dispatch({ type: 'sortNowPlaysByPursuit' });
+                }
+              }}
+            ><ListTree size={16} /></button>
+            <button className="icon-button" aria-label="Close What’s now" onClick={onClose} autoFocus><X size={16} /></button>
+          </div>
         </header>
         <div
           className="whats-now-list scroll-pane"
+          {...autoScroll}
           onDragOver={(event) => {
             event.preventDefault();
             event.dataTransfer.dropEffect = 'move';

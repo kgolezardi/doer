@@ -12,10 +12,19 @@ import { appStore, RendererAppStore } from '../src/renderer/app-store';
 import type { AppEvent, DoerBridge } from '../src/shared/api';
 import type { TimerState } from '../src/shared/types';
 import { allocationSecondsFromParts, formatAllocation, splitAllocation } from '../src/renderer/duration';
+import { dragAutoScrollVelocity } from '../src/renderer/drag-auto-scroll';
 
 const idleTimer: TimerState = { day: '2026-08-12', active: null, accumulatedMsByBlock: {}, displayMode: 'remaining', revision: 0 };
 
 describe('shared interactions', () => {
+  it('accelerates drag scrolling toward either edge of a list', () => {
+    expect(dragAutoScrollVelocity(100, 100, 500)).toBe(-14);
+    expect(dragAutoScrollVelocity(132, 100, 500)).toBe(-7);
+    expect(dragAutoScrollVelocity(300, 100, 500)).toBe(0);
+    expect(dragAutoScrollVelocity(468, 100, 500)).toBe(7);
+    expect(dragAutoScrollVelocity(500, 100, 500)).toBe(14);
+  });
+
   it('ignores out-of-order domain-data broadcasts', async () => {
     const initial = { ...loadDemoData('2026-08-12'), revision: 2 };
     let publish: (event: AppEvent) => void = () => undefined;
@@ -408,10 +417,18 @@ describe('shared interactions', () => {
   it('shows and reorders the cross-pursuit What’s now list', () => {
     const data = loadDemoData('2026-08-12');
     const execute = vi.spyOn(appStore, 'dispatch').mockResolvedValue(undefined);
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
     const openPursuit = vi.fn();
     const { container } = render(<WhatsNow data={data} onClose={vi.fn()} onOpenPursuit={openPursuit} />);
     expect(screen.getByRole('dialog', { name: 'What’s now' })).toBeVisible();
     expect(screen.getByText('Build my professional network')).toHaveClass('pursuit-badge');
+    fireEvent.click(screen.getByRole('button', { name: 'Sort plays by pursuit' }));
+    expect(confirm).toHaveBeenCalledWith('Sort What’s now by pursuit? This will replace your current manual order.');
+    expect(execute).toHaveBeenCalledWith({ type: 'sortNowPlaysByPursuit' });
+    execute.mockClear();
+    confirm.mockReturnValue(false);
+    fireEvent.click(screen.getByRole('button', { name: 'Sort plays by pursuit' }));
+    expect(execute).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Build my professional network' }));
     expect(openPursuit).toHaveBeenCalledWith(data.pursuits[0].id);
     const rows = [...container.querySelectorAll('.whats-now-row')];
@@ -433,6 +450,7 @@ describe('shared interactions', () => {
     fireEvent(target, drop);
     const sourceId = data.plays.filter((item) => item.bucket === 'now').sort((a, b) => a.nowSortOrder! - b.nowSortOrder!)[1].id;
     expect(execute).toHaveBeenCalledWith({ type: 'reorderNowPlay', id: sourceId, targetIndex: 0 });
+    confirm.mockRestore();
     execute.mockRestore();
   });
 

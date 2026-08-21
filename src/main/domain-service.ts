@@ -5,6 +5,7 @@ import {
   completePlay as completePlayState,
   reorderPlayForDay as reorderPlayForDayState,
   reorderNowPlays,
+  sortNowPlaysByPursuit,
   reorderPlays,
   setPlayRecurrence as setPlayRecurrenceState,
   softDeletePlay,
@@ -111,6 +112,7 @@ export class SqliteDomainService {
       case 'reorderPlay': this.reorderPlay(id(), bucket(command.bucket), integer(command.targetIndex, 'targetIndex')); break;
       case 'reorderPlayForDay': this.reorderPlayForDay(id(), day(command.day, 'day'), bucket(command.bucket), integer(command.targetIndex, 'targetIndex')); break;
       case 'reorderNowPlay': this.reorderNowPlay(id(), integer(command.targetIndex, 'targetIndex')); break;
+      case 'sortNowPlaysByPursuit': this.sortNowPlaysByPursuit(); break;
       case 'deletePlay': this.deletePlay(id()); break;
       case 'setPlayRecurrence': {
         if (command.recurrence !== null && command.recurrence !== 'daily') throw new Error('Unsupported recurrence.');
@@ -249,6 +251,11 @@ export class SqliteDomainService {
   private reorderNowPlay(id: string, targetIndex: number): void {
     const plays = this.database.loadPlays();
     this.persistPlayChanges(plays, reorderNowPlays(plays, id, targetIndex, new Date().toISOString()));
+  }
+
+  private sortNowPlaysByPursuit(): void {
+    const plays = this.database.loadPlays();
+    this.persistPlayChanges(plays, sortNowPlaysByPursuit(plays, this.database.loadPursuits(), new Date().toISOString()));
   }
 
   private deletePlay(id: string): void {

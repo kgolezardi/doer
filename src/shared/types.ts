@@ -136,6 +136,7 @@ export interface DomainCommandMap {
   reorderPlay: { input: { id: string; bucket: PlayBucket; targetIndex: number }; result: void };
   reorderPlayForDay: { input: { id: string; day: LocalDate; bucket: PlayBucket; targetIndex: number }; result: void };
   reorderNowPlay: { input: { id: string; targetIndex: number }; result: void };
+  sortNowPlaysByPursuit: { input: { readonly _?: never }; result: void };
   deletePlay: { input: { id: string }; result: void };
   setPlayRecurrence: { input: { id: string; recurrence: PlayRecurrence }; result: void };
   completePlay: { input: { id: string; day: LocalDate }; result: void };

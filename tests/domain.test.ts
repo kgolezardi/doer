@@ -5,6 +5,7 @@ import {
   effectivePlayBucket,
   reorderPlayForDay,
   reorderPlays,
+  sortNowPlaysByPursuit,
 } from '../src/domain/play';
 import { reorderPursuits, setPursuitArchived } from '../src/domain/pursuit';
 
@@ -58,6 +59,25 @@ describe('Play domain', () => {
 
     expect(reorderedNow[0].id).toBe(now.at(-1)!.id);
     expect(reorderedNow.map((play) => play.sortOrder)).toEqual(reorderedNow.map((_, index) => index));
+  });
+
+  it('sorts the global Now list by pursuit and then by local play order', () => {
+    const data = loadDemoData('2026-08-12');
+    const sorted = sortNowPlaysByPursuit(data.plays, data.pursuits, updatedAt)
+      .filter((play) => !play.deletedAt && play.bucket === 'now')
+      .sort((a, b) => a.nowSortOrder! - b.nowSortOrder!);
+    const pursuitRanks = new Map(
+      data.pursuits
+        .filter((pursuit) => !pursuit.deletedAt)
+        .sort((a, b) => Number(Boolean(a.archivedAt)) - Number(Boolean(b.archivedAt)) || a.sortOrder - b.sortOrder)
+        .map((pursuit, index) => [pursuit.id, index]),
+    );
+
+    expect(sorted.map((play) => [pursuitRanks.get(play.pursuitId), play.sortOrder]))
+      .toEqual([...sorted]
+        .sort((a, b) => pursuitRanks.get(a.pursuitId)! - pursuitRanks.get(b.pursuitId)! || a.sortOrder - b.sortOrder)
+        .map((play) => [pursuitRanks.get(play.pursuitId), play.sortOrder]));
+    expect(sorted.map((play) => play.nowSortOrder)).toEqual(sorted.map((_, index) => index));
   });
 });
 

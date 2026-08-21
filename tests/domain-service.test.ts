@@ -212,6 +212,25 @@ describe('SQLite domain service', () => {
     expect(remaining.map((item) => item.nowSortOrder)).toEqual(remaining.map((_, index) => index));
   });
 
+  it('sorts the persistent Now list by pursuit and local play order', async () => {
+    await service.execute({ type: 'sortNowPlaysByPursuit' });
+    const data = service.getData();
+    const pursuitRanks = new Map(
+      data.pursuits
+        .filter((pursuit) => !pursuit.deletedAt)
+        .sort((a, b) => Number(Boolean(a.archivedAt)) - Number(Boolean(b.archivedAt)) || a.sortOrder - b.sortOrder)
+        .map((pursuit, index) => [pursuit.id, index]),
+    );
+    const sorted = data.plays
+      .filter((play) => !play.deletedAt && play.bucket === 'now')
+      .sort((a, b) => a.nowSortOrder! - b.nowSortOrder!);
+
+    expect(sorted.map((play) => [pursuitRanks.get(play.pursuitId), play.sortOrder]))
+      .toEqual([...sorted]
+        .sort((a, b) => pursuitRanks.get(a.pursuitId)! - pursuitRanks.get(b.pursuitId)! || a.sortOrder - b.sortOrder)
+        .map((play) => [pursuitRanks.get(play.pursuitId), play.sortOrder]));
+  });
+
   it('keeps status independent from move entry', async () => {
     const pursuit = service.getData().pursuits[2];
     await service.execute({ type: 'setStatus', pursuitId: pursuit.id, day: '2026-08-12', status: 'nothing' });
