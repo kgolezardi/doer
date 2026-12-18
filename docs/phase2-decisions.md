@@ -1,6 +1,7 @@
 # Doer — Phase 2 Decisions
 
-Status: implemented local-persistence contract  
+Status: historical Phase II record; the service implementation and persistence verification below were superseded by [Phase IV](./phase4-decisions.md). See the [current architecture](./architecture-cheatsheet.md) for the code in use today.
+
 Companion to: [specs.md](./specs.md) and [phase1-decisions.md](./phase1-decisions.md)
 
 ## Local source of truth

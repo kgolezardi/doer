@@ -1,0 +1,20 @@
+# Local development only. Hosted instances use their own replication credential and TLS.
+replication:
+  connections:
+    - type: postgresql
+      uri: postgresql://postgres:postgres@host.docker.internal:54322/postgres
+      sslmode: disable
+storage:
+  type: postgresql
+  uri: postgresql://postgres:doer-local-storage@storage:5432/postgres
+  sslmode: disable
+port: 8080
+sync_config:
+  path: /config/sync-config.yaml
+client_auth:
+  supabase: true
+  supabase_jwt_secret: super-secret-jwt-token-with-at-least-32-characters-long
+  jwks_uri: http://host.docker.internal:54321/auth/v1/.well-known/jwks.json
+  audience: [authenticated]
+telemetry:
+  disable_telemetry_sharing: true

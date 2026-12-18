@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
-import { ChartNoAxesCombined, CircleQuestionMark, Download, Hourglass, ListChecks, ListTodo, LogOut, Moon, Palette, Sun, Upload } from 'lucide-react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { ChartNoAxesCombined, CircleQuestionMark, Download, Hourglass, ListChecks, ListTodo, Moon, Palette, Sun, Upload } from 'lucide-react';
 import type { ColorTheme, Mode } from '../shared/types';
 import { appStore } from './app-store';
 import { useDomainState, usePreferences, useTimerState } from './hooks';
@@ -8,6 +8,7 @@ import { Track } from './components/Track';
 import { Review } from './components/Review';
 import { WhatsNow } from './components/WhatsNow';
 import { Onboarding } from './components/Onboarding';
+import { AccountControls, SyncConflicts } from './components/AccountControls';
 
 const nav: Array<{ mode: Mode; label: string; shortcut: string; icon: typeof Hourglass }> = [
   { mode: 'plan', label: 'Plan', shortcut: '⌘1', icon: ListTodo },
@@ -26,6 +27,10 @@ export function App() {
   const [mode, setMode] = useState<Mode>('track');
   const [showWhatsNow, setShowWhatsNow] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
+  const [showConflicts, setShowConflicts] = useState(false);
+  const appState = useSyncExternalStore(appStore.subscribe, appStore.getState, appStore.getState);
+  const identity = appState.account.email ?? 'Local workspace';
+  const avatar = appState.account.email?.slice(0, 1).toUpperCase() ?? 'D';
   const [preferences, setPreferences] = usePreferences();
   const [onboardingRequested, setOnboardingRequested] = useState(false);
   const [onboardingDismissed, setOnboardingDismissed] = useState(false);
@@ -94,9 +99,10 @@ export function App() {
             }}
           ><CircleQuestionMark size={17} /></button>
           <div className={`account-menu ${accountOpen ? 'open' : ''}`} ref={accountMenuRef}>
-            <button type="button" className="avatar-button" aria-label="Account menu" aria-haspopup="menu" aria-expanded={accountOpen} title="Account" onClick={() => setAccountOpen((open) => !open)}><span>K</span></button>
+            <button type="button" className="avatar-button" aria-label="Account menu" aria-haspopup="menu" aria-expanded={accountOpen} title="Account" onClick={() => setAccountOpen((open) => !open)}><span>{avatar}</span></button>
             {accountOpen && <div className="account-popover" role="menu" aria-label="Account options">
-              <div className="account-identity"><span>K</span><div><strong>Kiarash</strong><small>Local data</small></div></div>
+              <div className="account-identity"><span>{avatar}</span><div><strong>{identity}</strong><small>{appState.account.userId ? 'Synced account' : 'Local data'}</small></div></div>
+              <AccountControls key={appState.workspace.epoch} onOpenConflicts={() => { setAccountOpen(false); setShowConflicts(true); }} />
               <button type="button" className="appearance-menu-item" role="switch" aria-checked={appearance === 'light'} aria-label="Light mode" onClick={() => setPreferences({ ...preferences, appearance: appearance === 'dark' ? 'light' : 'dark' })}>
                 {appearance === 'light' ? <Sun size={14} /> : <Moon size={14} />}
                 <span>Light mode</span>
@@ -118,17 +124,17 @@ export function App() {
               </div>
               <button type="button" role="menuitem" onClick={() => { setAccountOpen(false); void appStore.importBackup(); }}><Upload size={14} />Import backup…</button>
               <button type="button" role="menuitem" onClick={() => { setAccountOpen(false); void appStore.exportBackup(); }}><Download size={14} />Export backup…</button>
-              <button type="button" role="menuitem" title="Available in a later phase" onClick={() => setAccountOpen(false)}><LogOut size={14} />Logout<small>Soon</small></button>
             </div>}
           </div>
         </div>
       </header>
-      <main className="main-surface">
+      <main className="main-surface" key={appState.workspace.epoch}>
         {mode === 'plan' && <Plan key={planTarget?.request ?? 0} data={data} selectedPursuitId={planTarget?.id} />}
         {mode === 'track' && <Track data={data} timer={timer} />}
         {mode === 'review' && <Review data={data} />}
       </main>
       {showWhatsNow && <WhatsNow
+        key={appState.workspace.epoch}
         data={data}
         onClose={() => setShowWhatsNow(false)}
         onOpenPursuit={(pursuitId) => {
@@ -137,6 +143,7 @@ export function App() {
           setShowWhatsNow(false);
         }}
       />}
+      {showConflicts && <SyncConflicts key={appState.workspace.epoch} onClose={() => setShowConflicts(false)} />}
       {showOnboarding && <Onboarding
         onClose={dismissOnboarding}
         onOpenPlan={() => {

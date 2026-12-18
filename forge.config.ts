@@ -6,7 +6,9 @@ import { FuseV1Options, FuseVersion } from '@electron/fuses';
 
 const config: ForgeConfig = {
   packagerConfig: {
-    asar: true,
+    // Vite normally excludes every dependency. Native PowerSync workers must ship unbundled.
+    ignore: (file) => !!file && !file.startsWith('/.vite') && !file.startsWith('/node_modules') && file !== '/package.json',
+    asar: { unpackDir: 'node_modules' },
     appBundleId: 'app.doer.desktop',
     appCategoryType: 'public.app-category.productivity',
     icon: 'assets/AppIcon',

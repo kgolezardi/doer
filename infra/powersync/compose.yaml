@@ -1,0 +1,28 @@
+name: doer-sync-development
+services:
+  storage:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_PASSWORD: doer-local-storage
+    volumes:
+      - powersync-storage:/var/lib/postgresql/data
+    healthcheck:
+      test: [CMD-SHELL, pg_isready -U postgres]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+  powersync:
+    image: journeyapps/powersync-service@sha256:4c6c2c4312e7339206dfbc5cc385ae2a6e29e2908fa0b2a2d669f07f3c959635
+    command: [start, -r, unified]
+    environment:
+      POWERSYNC_CONFIG_PATH: /config/service.yaml
+    volumes:
+      - ./service.yaml:/config/service.yaml:ro
+      - ./sync-config.yaml:/config/sync-config.yaml:ro
+    ports:
+      - 127.0.0.1:8080:8080
+    depends_on:
+      storage:
+        condition: service_healthy
+volumes:
+  powersync-storage:

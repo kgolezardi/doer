@@ -6,3 +6,10 @@ playwright-report/
 test-results/
 .DS_Store
 *.log
+.env
+.env.*
+!.env.example
+supabase/functions/doer-api/index.ts
+supabase/.temp/
+supabase/.branches/
+infra/powersync/.env

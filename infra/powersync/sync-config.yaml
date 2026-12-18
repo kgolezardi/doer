@@ -1,0 +1,13 @@
+config:
+  edition: 3
+streams:
+  account:
+    auto_subscribe: true
+    queries:
+      - SELECT * FROM pursuits WHERE user_id = auth.user_id()
+      - SELECT * FROM plays WHERE user_id = auth.user_id()
+      - SELECT * FROM moves WHERE user_id = auth.user_id()
+      - SELECT * FROM daily_statuses WHERE user_id = auth.user_id()
+      - SELECT * FROM blocks WHERE user_id = auth.user_id()
+      - SELECT * FROM account_settings WHERE user_id = auth.user_id()
+      - SELECT * FROM sync_conflicts WHERE user_id = auth.user_id()

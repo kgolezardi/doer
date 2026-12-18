@@ -1,3 +1,4 @@
+import { localAccount, localSync } from '../src/shared/sync';
 import { act, createEvent, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { EditableText, Segment } from '../src/renderer/components/ui';
@@ -28,28 +29,29 @@ describe('shared interactions', () => {
   it('ignores out-of-order domain-data broadcasts', async () => {
     const initial = { ...loadDemoData('2026-08-12'), revision: 2 };
     let publish: (event: AppEvent) => void = () => undefined;
-    const bridge = {
+    const bridge: DoerBridge = {
       bootstrap: async () => ({
+        account: localAccount(), sync: localSync(), workspace: { id: 'local', epoch: 1 },
         domain: initial,
         preferences: { appearance: 'dark', colorTheme: 'ember', onboardingCompleted: true },
         timer: idleTimer,
       }),
-      dispatch: async () => undefined,
+      dispatch: window.doer.dispatch,
       subscribe: (listener: (event: AppEvent) => void) => { publish = listener; return () => undefined; },
       importBackup: async () => ({ status: 'cancelled' }),
       exportBackup: async () => ({ status: 'cancelled' }),
-    } as unknown as DoerBridge;
+    };
     const store = new RendererAppStore(bridge);
     const listener = vi.fn();
     await store.initialize();
     store.subscribe(listener);
 
-    publish({ type: 'domainChanged', domain: { ...initial, revision: 1, today: '2026-08-11' } });
+    publish({ type: 'domainChanged', workspace: { id: 'local', epoch: 1 }, domain: { ...initial, revision: 1, today: '2026-08-11' } });
     expect(store.getDomain()).toBe(initial);
     expect(listener).not.toHaveBeenCalled();
 
     const current = { ...initial, revision: 3, today: '2026-08-13' };
-    publish({ type: 'domainChanged', domain: current });
+    publish({ type: 'domainChanged', workspace: { id: 'local', epoch: 1 }, domain: current });
     expect(store.getDomain()).toBe(current);
     expect(listener).toHaveBeenCalledOnce();
   });

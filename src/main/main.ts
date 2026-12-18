@@ -1,24 +1,26 @@
 import path from 'node:path';
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, powerMonitor, Tray } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, powerMonitor, safeStorage, Tray } from 'electron';
 import { APP_CHANNELS } from '../shared/api';
 import type { AppEvent } from '../shared/api';
 import type { AppPreferences, BackupActionResult, Mode, TimerState } from '../shared/types';
 import { formatMenuBarRemaining } from '../shared/menu-timer';
 import { toLocalDate } from '../shared/date';
-import { AppService } from './app-service';
+import { WorkspaceService } from './workspace-service';
 
 declare const MAIN_WINDOW_VITE_DEV_SERVER_URL: string | undefined;
 declare const MAIN_WINDOW_VITE_NAME: string;
 
 const dataDirectoryArgument = process.argv.find((argument) => argument.startsWith('--doer-data-dir='));
 if (dataDirectoryArgument) app.setPath('userData', path.resolve(dataDirectoryArgument.slice('--doer-data-dir='.length)));
+const primaryInstance = app.requestSingleInstanceLock();
+if (!primaryInstance) app.quit();
 
 let mainWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let quitting = false;
 let trayTimerInterval: ReturnType<typeof setInterval> | null = null;
 let rolloverTimeout: ReturnType<typeof setTimeout> | null = null;
-let appService: AppService;
+let appService: WorkspaceService;
 
 const backgrounds: Record<AppPreferences['appearance'], string> = {
   dark: '#101012dd', light: '#f5f5f6dd',
@@ -87,6 +89,7 @@ function createTrayImage() {
 }
 
 function showMain(mode: Mode = 'track'): void {
+  if (!appService) return;
   if (!mainWindow || mainWindow.isDestroyed()) mainWindow = createMainWindow();
   if (mainWindow.isMinimized()) mainWindow.restore();
   mainWindow.show();
@@ -173,6 +176,7 @@ function backupFilename(now = new Date()): string {
 }
 
 async function exportBackup(): Promise<BackupActionResult> {
+  const workspace = (await appService.bootstrap()).workspace!;
   const result = await dialog.showSaveDialog(mainWindow!, {
     title: 'Export Doer Backup',
     defaultPath: path.join(app.getPath('documents'), backupFilename()),
@@ -180,8 +184,8 @@ async function exportBackup(): Promise<BackupActionResult> {
   });
   if (result.canceled || !result.filePath) return { status: 'cancelled' };
   try {
-    await appService.exportBackup(result.filePath);
-    return { status: 'completed', path: result.filePath, summary: appService.backupSummary(appService.currentBackup()) };
+    await appService.exportBackup(result.filePath, workspace);
+    return { status: 'completed', path: result.filePath, summary: appService.backupSummary(await appService.currentBackup()) };
   } catch (error) {
     await dialog.showErrorBox('Could not export backup', error instanceof Error ? error.message : String(error));
     return { status: 'cancelled' };
@@ -189,6 +193,7 @@ async function exportBackup(): Promise<BackupActionResult> {
 }
 
 async function importBackup(): Promise<BackupActionResult> {
+  const workspace = (await appService.bootstrap()).workspace!;
   const result = await dialog.showOpenDialog(mainWindow!, {
     title: 'Import Doer Backup', properties: ['openFile'], filters: [{ name: 'JSON', extensions: ['json'] }],
   });
@@ -197,15 +202,17 @@ async function importBackup(): Promise<BackupActionResult> {
   try {
     const incoming = await appService.readBackup(filePath);
     const summary = appService.backupSummary(incoming);
+    const account = (await appService.bootstrap()).account;
+    const preview = account?.userId ? await appService.dispatch({ type: 'previewRestore', backup: incoming, workspace }) : null;
     const confirmation = await dialog.showMessageBox(mainWindow!, {
       type: 'warning',
-      title: 'Replace local data?',
-      message: 'Importing this backup will replace all local Doer data.',
+      title: preview ? 'Replace account data?' : 'Replace local data?',
+      message: preview ? `Replace all Doer data for ${preview.email} on every connected device?` : 'Importing this backup will replace all local Doer data.',
       detail: `${summary.pursuits} pursuits, ${summary.plays} plays, ${summary.moves} moves, ${summary.statuses} statuses, and ${summary.blocks} timer presets will be imported. A recovery backup will be created first.`,
       buttons: ['Cancel', 'Replace and Import'], defaultId: 0, cancelId: 0,
     });
     if (confirmation.response !== 1) return { status: 'cancelled' };
-    const backupPath = await appService.importBackup(incoming);
+    const backupPath = preview ? (await appService.dispatch({ type: 'confirmRestore', id: preview.id, workspace }), preview.localBackupPath) : await appService.importBackup(incoming, workspace);
     await dialog.showMessageBox(mainWindow!, {
       type: 'info', title: 'Backup imported', message: 'Your Doer backup was imported.',
       detail: `The previous data was backed up to:\n${backupPath}`, buttons: ['OK'],
@@ -234,12 +241,13 @@ function scheduleRollover(): void {
   }, Math.max(1, next.getTime() - now.getTime()));
 }
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
+  if (!primaryInstance) return;
   const today = toLocalDate(new Date());
-  appService = new AppService({
-    databasePath: path.join(app.getPath('userData'), 'doer.sqlite3'),
+  appService = await WorkspaceService.open({
     userDataPath: app.getPath('userData'),
     today,
+    encryption: safeStorage,
   });
   appService.subscribe(broadcast);
   applyNativePreferences(appService.getPreferences());
@@ -268,13 +276,21 @@ app.whenReady().then(() => {
     scheduleRollover();
   });
   scheduleRollover();
+}).catch((error) => {
+  dialog.showErrorBox('Doer could not open its workspace', `${error instanceof Error ? error.message : String(error)}\n\nYour existing database and recovery backups remain in ${app.getPath('userData')}.`);
+  app.quit();
 });
 
 app.on('activate', () => showMain('track'));
-app.on('before-quit', () => {
+app.on('second-instance', () => { if (appService) showMain('track'); });
+let serviceClosed = false;
+app.on('before-quit', (event) => {
   quitting = true;
   if (trayTimerInterval) clearInterval(trayTimerInterval);
   if (rolloverTimeout) clearTimeout(rolloverTimeout);
+  if (appService && !serviceClosed) {
+    event.preventDefault();
+    void appService.close().finally(() => { serviceClosed = true; app.quit(); });
+  }
 });
-app.on('will-quit', () => appService?.close());
 app.on('window-all-closed', () => undefined);

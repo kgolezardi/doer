@@ -33,7 +33,8 @@ export class RendererAppStore {
   }
 
   dispatch<C extends AppCommand>(command: C): Promise<AppCommandResult<C>> {
-    return this.bridge.dispatch(command);
+    const workspace = this.requireState().workspace;
+    return this.bridge.dispatch({ ...command, workspace });
   }
 
   setPreferences(preferences: AppPreferences): void {
@@ -64,6 +65,13 @@ export class RendererAppStore {
     }
 
     const current = this.requireState();
+    if (event.type === 'workspaceChanged') {
+      if (event.state.workspace.epoch < current.workspace.epoch) return;
+      this.state = event.state; this.notify(); return;
+    }
+    if (event.workspace.epoch !== current.workspace.epoch || event.workspace.id !== current.workspace.id) return;
+    if (event.type === 'accountChanged') { this.state = { ...current, account: event.account }; this.notify(); return; }
+    if (event.type === 'syncChanged') { this.state = { ...current, sync: event.sync }; this.notify(); return; }
     if (event.type === 'domainChanged') {
       if (event.domain.revision < current.domain.revision) return;
       this.state = { ...current, domain: event.domain };
