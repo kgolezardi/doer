@@ -127,7 +127,7 @@ function BucketSection({ data, pursuitId, bucket, title }: { data: DomainState; 
   );
 }
 
-function PursuitsDefine({ data, selectedPursuitId }: { data: DomainState; selectedPursuitId?: string }) {
+function PursuitsPlan({ data, selectedPursuitId }: { data: DomainState; selectedPursuitId?: string }) {
   const pursuitAutoScroll = useDragAutoScroll<HTMLDivElement>();
   const playAutoScroll = useDragAutoScroll<HTMLDivElement>();
   const pursuits = useMemo(() => selectPursuits(data), [data]);
@@ -318,7 +318,7 @@ export function Plan({ data, selectedPursuitId }: { data: DomainState; selectedP
       <header className="page-header">
         <div><h1>Plan</h1><span className="eyebrow">Further steps are overwhelming, focus only on the next few</span></div>
       </header>
-      <PursuitsDefine data={data} selectedPursuitId={selectedPursuitId} />
+      <PursuitsPlan data={data} selectedPursuitId={selectedPursuitId} />
     </div>
   );
 }

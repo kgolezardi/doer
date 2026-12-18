@@ -1,5 +1,5 @@
 import { Check } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { type MouseEvent, useEffect, useRef, useState } from 'react';
 import type { Play } from '../../shared/types';
 
 export type CompletionAnimationState = 'idle' | 'celebrating' | 'leaving';
@@ -14,8 +14,10 @@ export function PlayCheck({ play, played = false, onComplete }: {
 
   useEffect(() => () => timers.current.forEach((timer) => window.clearTimeout(timer)), []);
 
-  const complete = () => {
+  const complete = (event: MouseEvent<HTMLButtonElement>) => {
     if (played || completion !== 'idle') return;
+    const row = event.currentTarget.closest<HTMLElement>('.play-completion-row');
+    row?.style.setProperty('--play-row-height', `${row.getBoundingClientRect().height}px`);
     setCompletion('celebrating');
     timers.current.push(window.setTimeout(() => setCompletion('leaving'), 650));
     timers.current.push(window.setTimeout(() => {

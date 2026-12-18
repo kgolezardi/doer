@@ -22,7 +22,7 @@ The three user-facing modes are:
 - **Track** — record what happened and use the timer.
 - **Review** — inspect status and moves over time.
 
-“Define” has been replaced by **Plan** in the product. Any remaining internal `define` identifiers are legacy implementation details.
+“Define” has been replaced by **Plan** in the product. Internal component names use the same Plan terminology.
 
 ### Pursuits, Plays, and Moves
 
