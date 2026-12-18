@@ -1,6 +1,8 @@
 # Doer — Product Spec
 
-*Working title. Draft v2. High-level and expected to change during build.*
+*Phase I–III reference. Next direction: recreate this application as a Claude artifact.*
+
+This repository preserves the local application through Phase III. Read [phase1-decisions.md](./phase1-decisions.md) for accepted interaction and visual behavior, [phase2-decisions.md](./phase2-decisions.md) for persistence and timer rules, and [../CLAUDE.md](../CLAUDE.md) for the artifact migration brief. Later decisions supersede earlier prototype limitations. Public accounts, database sharing, remote synchronization, and MCP are outside the new direction.
 
 ---
 
@@ -20,11 +22,11 @@ A standard macOS desktop app with three modes:
 
 | Mode | Purpose |
 |---|---|
-| **Define** | Set up pursuits, plays, and blocks. Infrequent use. |
+| **Plan** | Maintain pursuits and organize plays. Timer presets are edited in Track. |
 | **Track** | Record the current day and run timers. The primary daily surface. |
 | **Review** | Look at pursuits over weeks and months. Read-only. |
 
-The tool is **synchronous**: it is used during the day, in the moment, rather than as a nightly journalling exercise. The main window holds all three modes. A menu bar extra provides a popover for the running timer so the clock stays reachable without keeping the window open. Backfilling earlier days is supported but is not the intended mode of use.
+The tool is **synchronous**: it is used during the day, in the moment, rather than as a nightly journalling exercise. The main window holds all three modes. The menu bar item displays remaining timer time and opens Track; timer controls stay inside Track. There is no separate timer popover. Backfilling earlier days is supported but is not the intended mode of use.
 
 ### Vocabulary
 
@@ -37,7 +39,7 @@ The tool is **synchronous**: it is used during the day, in the moment, rather th
 
 ### Two deliberate non-relationships
 
-**Plays and Moves are independent lists.** A play is not automatically converted into a move, and both can be created directly. The only convenience link is that plays can be moved easily between Now / Later / Played from either Define or Track.
+**Plays and Moves are independent lists.** A play is not automatically converted into a move, and both can be created directly. The only convenience link is that plays can be moved easily between Now / Later / Played from Plan and the supported Track controls.
 
 Every play stores a nullable `completedOn` local-day key. Completing any play sets that field. Non-recurring plays also move permanently to Played. Recurring plays retain their underlying Now or Later bucket and are treated as Played only when `completedOn` matches the selected day, so they return automatically on another day without a scheduled reset job.
 Dragging any play out of Played clears `completedOn` and moves it to the chosen Now or Later position.
@@ -52,7 +54,7 @@ A consequence of the second point: Track is two panes rather than one list — p
 
 *High-level. Details will shift during build.*
 
-### 3.1 Define
+### 3.1 Plan
 
 **Pursuits**
 - Add, edit, delete, archive. Archived pursuits retain their history.
@@ -63,10 +65,6 @@ A consequence of the second point: Track is two panes rather than one list — p
 - Bucketed into **Now**, **Later**, **Played**.
 - Easy movement between buckets.
 
-**Blocks**
-- Add, edit, delete.
-- Each carries an **Allocation**, a daily time budget.
-
 ### 3.2 Track
 
 The primary surface. Two independent things happen here.
@@ -74,16 +72,16 @@ The primary surface. Two independent things happen here.
 **Annotating pursuits.** For each active pursuit, on the selected day:
 - Set **status**: Nothing / Thought / Moved. Default is untagged, which reads as Nothing. Status is set manually and can be changed in any direction at any time.
 - Add **moves** as bullet points, with the same seamless add / edit / delete behaviour as plays. Each move is its own record, attached to that pursuit on that day.
-- Expand a pursuit to see its Now and Later plays inline, and mark them Played.
+- Expand a pursuit to see its effective Now plays inline, and mark them Played.
 
 Status is independent of moves. Logging a move does not auto-set Moved — an idea recorded as a move may still be Thought. Auto-promoting status on text entry would collapse the two states.
 
-**Running timers.** Timers attach to blocks.
-- Starting a block's timer opens the popover.
+**Running timers.** Timers attach to saved presets (internally named blocks). Presets are created, renamed, allocated, and deleted in Track.
+- Starting a preset updates the large clock in Track.
 - Two equivalent displays, switchable: **burn-down** (allocation remaining) and **stopwatch** (elapsed). Same underlying clock.
 - Past zero, the burn-down continues into negative with clear visual treatment for overtime; the stopwatch keeps counting up. Zero is neutral — neither a finish line nor a violation.
-- Pause, or stop and close the popover.
-- **Exclusive**: only one timer runs at a time. Starting a second stops the first.
+- Pause, resume, or stop through the clock controls in Track.
+- **Exclusive**: only one timer runs at a time. Switching presets first commits elapsed time on the previous preset.
 - No pomodoro, no fixed intervals, no time-blocking.
 - Accumulated time for a block on a day is directly editable.
 - If the app quits or the machine sleeps with a timer running, it resumes — it knows when it started and that it has not been stopped.
@@ -91,8 +89,8 @@ Status is independent of moves. Logging a move does not auto-set Moved — an id
 
 **Day handling**
 - The active day rolls over at midnight by default.
-- A control allows continuing the previous day past midnight, keeping it as the active day, with the option to return to today.
-- A date selector allows moving to earlier days. On a non-active day, timers and the popover are unavailable; moves, status, and plays work normally.
+- Continuing the previous day past midnight remains deferred; it is not implemented in the reference app.
+- A date selector allows moving to earlier days. On a non-active day, timer controls are unavailable; moves, status, and plays work normally.
 - Backfill has no limit on how far back it reaches.
 
 ### 3.3 Review
@@ -123,20 +121,11 @@ Chosen over Tauri deliberately: broader ecosystem, more predictable native modul
 
 ### Data
 
-- **Phase 1**: in-memory only. Nothing persists.
-- **Phase 2**: local SQLite. Local is the source of truth for all reads and writes; there is no network on the interaction path.
-- **Phase 4**: Supabase (Postgres) for remote sync, enabling a future mobile client.
+The Phase III reference uses local SQLite, owned by Electron main, for domain records, preferences, and timer persistence. A typed preload bridge supplies a revision-aware renderer cache. There is no network dependency on the interaction path.
 
-The local schema is built sync-ready from the start, before any sync exists:
-- Client-generated **UUID primary keys**, never auto-increment — offline devices must be able to create rows without a server round trip.
-- **`updated_at`** on every row.
-- **Soft deletes** via `deleted_at`. A deletion must be able to propagate; the absence of a row cannot.
-- A **`user_id`** column, unused until phase 4.
-- Row-level security policies written into the first Supabase migration rather than retrofitted.
+Records retain UUIDs, creation/update timestamps, soft-deletion timestamps, archive state, explicit ordering, and the original local-date keys. `userId` is a legacy local metadata field in the portable format, not an active account feature. Import/export uses the versioned `doer.backup` format; importing replaces local data after validation and saves a recovery backup.
 
-These columns cost nothing now and are expensive to add to months of existing data later.
-
-The sync mechanism is deferred to phase 4. Options range from hand-rolled last-write-wins over `updated_at` to a managed sync engine such as PowerSync, which syncs Postgres to local SQLite with an offline write queue and has mobile SDKs.
+The Claude artifact should preserve these behaviors using storage supported by its target environment and portable JSON backups. Electron main, SQLite, native menus, and the tray are reference implementation details to adapt. No shared database, remote sync, authentication server, or MCP service is required.
 
 ### Design references
 
@@ -181,14 +170,12 @@ Then use it for real for two weeks before building further. This step is slow fo
 
 ### Phase 3 — Repair and refinement
 
-Continuing the previous day past midnight, and whatever two weeks of real use exposes. This phase's contents are unknowable in advance, which is why it follows use rather than preceding it.
+The reference includes Plan pane overflow fixes, improved drag ordering and previews, and long-play-text wrapping in Plan, Track, What’s now, and completed rows. Completion animation measures each row’s actual height so wrapped text does not clip during removal. Internal component names consistently use Plan.
 
-### Phase 4 — Supabase
+Previous-day continuation remains deferred. Existing midnight rollover, persisted timers, manual elapsed-time editing, unrestricted past-date backfill, appearance palettes, onboarding, and backup behavior are defined by Phase II.
 
-Auth, remote schema, sync. Only once the schema has stopped moving; attempting it earlier means migrating a live remote database on every model change, which will happen repeatedly during phases 2 and 3.
+### Next direction — Claude artifact
 
-### Phase 5 and beyond
+Recreate the current interface and domain behavior as a Claude artifact. Preserve Plan, Track, Review, What’s now, recurrence, ordering, independent statuses/moves/plays, timers, appearance, and backups. Adapt desktop-specific controls to the artifact surface. Source components and tests, followed by the accepted decision documents, are the reference for exact current behavior.
 
-- Notifications
-- Mobile client
-- Optional link between timers and pursuits, if it becomes useful to see how a block's time was distributed across pursuits
+The former accounts/sync/MCP work is parked locally in Git stashes and is excluded from this committed baseline. Do not resume that roadmap as part of the artifact migration. See [../CLAUDE.md](../CLAUDE.md) for the implementation map and acceptance checklist.
