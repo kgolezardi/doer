@@ -3,7 +3,9 @@ import path from 'node:path';
 import { mkdir } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { SqliteDatabase } from '../../src/main/sqlite-database';
+import Database from 'better-sqlite3';
+import { WorkspaceDatabase, emptyTimer } from '../../src/main/workspace-database';
+import { createLegacyDatabase } from '../fixtures/legacy-database';
 import { toLocalDate } from '../../src/shared/date';
 import { loadDemoFixture } from '../fixtures/demo-data';
 
@@ -11,12 +13,13 @@ async function prepareFixture(directory: string): Promise<void> {
   await mkdir(directory, { recursive: true });
   const today = toLocalDate(new Date());
   const { backup, data } = loadDemoFixture(today);
-  const store = new SqliteDatabase(path.join(directory, 'doer.sqlite3'));
-  store.replaceFromBackup(
-    data, backup.preferences,
-    { day: today, active: null, accumulatedMsByBlock: {}, displayMode: 'remaining', revision: 0 },
-  );
-  store.close();
+  const store = await WorkspaceDatabase.open(path.join(directory, 'workspaces', 'local.sqlite3'), null);
+  try {
+    await store.replaceLocal(data, today);
+    await store.setSetting('preferences', backup.preferences);
+    await store.setSetting('timer', emptyTimer(today));
+    await store.setSetting('legacyMigrated', true);
+  } finally { await store.close(); }
 }
 
 test('launches Doer and reaches all three modes plus persistent timer controls', async ({ browserName }, testInfo) => {
@@ -89,8 +92,8 @@ test('launches Doer and reaches all three modes plus persistent timer controls',
   await page.getByRole('button', { name: 'Account menu' }).click();
   await page.getByRole('switch', { name: 'Light mode' }).click();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
-  await expect(page.getByRole('menuitem', { name: /Logout/ })).toBeVisible();
-  await page.getByRole('menuitem', { name: /Logout/ }).click();
+  await expect(page.getByRole('button', { name: 'Sign in or create an account' })).toBeVisible();
+  await page.getByRole('button', { name: 'Account menu' }).click();
   await expect(page.getByRole('heading', { name: 'Track' })).toBeVisible();
   await page.getByRole('button', { name: 'Account menu' }).click();
   await page.getByRole('button', { name: 'What’s now' }).click();
@@ -183,17 +186,16 @@ test('a brand-new database starts empty and persists onboarding completion', asy
   await app.close();
 });
 
-test('the packaged app opens and normalizes persisted SQLite state', async ({ browserName }, testInfo) => {
+test('the packaged app migrates old SQLite data and normalizes timer state', async ({ browserName }, testInfo) => {
   void browserName;
   const userData = testInfo.outputPath('packaged-user-data');
   const executablePath = path.resolve('out/Doer-darwin-arm64/Doer.app/Contents/MacOS/Doer');
   await mkdir(userData, { recursive: true });
-  await prepareFixture(userData);
+  const { data, backup } = loadDemoFixture(toLocalDate(new Date()));
   const databasePath = path.join(userData, 'doer.sqlite3');
-  const seededStore = new SqliteDatabase(databasePath);
   const staleDay = new Date();
   staleDay.setDate(staleDay.getDate() - 1);
-  seededStore.saveTimer({
+  const seededStore = createLegacyDatabase(databasePath, data, backup.preferences, {
     day: toLocalDate(staleDay),
     active: {
       id: '00000000-0000-4003-8000-000000000004', name: 'Interview Prep',
@@ -206,10 +208,15 @@ test('the packaged app opens and normalizes persisted SQLite state', async ({ br
 
   const child = spawn(executablePath, [`--doer-data-dir=${userData}`], { stdio: 'ignore' });
   await expect.poll(() => {
-    const store = new SqliteDatabase(databasePath);
-    const timer = store.loadTimer(toLocalDate(new Date()));
-    store.close();
-    return { day: timer.day, elapsed: timer.accumulatedMsByBlock };
+    try {
+      const store = new Database(path.join(userData, 'workspaces', 'local.sqlite3'), { readonly: true, fileMustExist: true });
+      try {
+        const row = store.prepare("SELECT value FROM local_settings WHERE id = 'timer'").get() as { value: string } | undefined;
+        if (!row) return null;
+        const timer = JSON.parse(row.value);
+        return { day: timer.day, elapsed: timer.accumulatedMsByBlock };
+      } finally { store.close(); }
+    } catch { return null; }
   }, { timeout: 15_000 }).toEqual({ day: toLocalDate(new Date()), elapsed: {} });
   expect(child.exitCode).toBeNull();
   child.kill('SIGTERM');

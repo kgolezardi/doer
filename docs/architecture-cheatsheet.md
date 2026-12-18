@@ -1,168 +1,89 @@
 # Doer Architecture Cheatsheet
 
-This is a compact guide to the Phase 2 application flow. The central rule is:
+Doer is an offline desktop app with optional accounts. Electron main owns persistence, timers, authentication and synchronization. React reads a cache through the typed preload bridge. Local edits commit to SQLite before any network upload.
 
-> SQLite is authoritative; Electron main performs mutations; preload transports typed messages; the renderer stores a synchronized read cache for React.
+For deployment, environment variables, account lifecycle and recovery procedures, see [Phase IV architecture and operations](./phase4-decisions.md).
 
 ## The main pieces
 
-| Piece | Responsibility |
+| File | Responsibility |
 |---|---|
-| [`main.ts`](../src/main/main.ts) | Electron lifecycle, window, tray, menus, IPC wiring, and native theme |
-| [`AppService`](../src/main/app-service.ts) | Main-process facade coordinating domain data, preferences, timers, and backups |
-| [`SqliteDatabase`](../src/main/sqlite-database.ts) | Schema, migrations, queries, transactions, and persistence |
-| [`SqliteDomainService`](../src/main/domain-service.ts) | Validates and executes pursuit, play, move, status, and block commands |
-| [`TimerController`](../src/main/timer-controller.ts) | Timer transitions, elapsed-time calculation, and day rollover |
-| [`preload.ts`](../src/preload/preload.ts) | Securely exposes the small `window.doer` bridge |
-| [`RendererAppStore`](../src/renderer/app-store.ts) | Renderer-side cache of the latest authoritative application state |
-| [`hooks.ts`](../src/renderer/hooks.ts) | Connects React to store slices with `useSyncExternalStore` |
+| [`main.ts`](../src/main/main.ts) | Electron lifecycle, window, tray, native menus, IPC and backup dialogs |
+| [`workspace-service.ts`](../src/main/workspace-service.ts) | Application boundary: commands, workspace changes, timers, accounts, sync and restore |
+| [`workspace-database.ts`](../src/main/workspace-database.ts) | Async PowerSync SQLite repository, transactions, settings and queued mutation metadata |
+| [`commands.ts`](../src/domain/commands.ts) | Pure domain validation and transitions, shared by desktop and server |
+| [`sync-scope.ts`](../src/domain/sync-scope.ts) | Bounded shared read planner and logical-list conflict baselines |
+| [`sync-upload.ts`](../src/main/sync-upload.ts) | Bounded batches, durable outcomes and dependent recovery |
+| [`sync-merge.ts`](../src/domain/sync-merge.ts) | Server reconciliation of uploaded intent, previous values and current cloud data |
+| [`cloud-client.ts`](../src/main/cloud-client.ts) | Supabase email codes, encrypted sessions and authenticated API requests |
+| [`timer-controller.ts`](../src/main/timer-controller.ts) | Local timer transitions, elapsed-time calculation and day rollover |
+| [`legacy-migration.ts`](../src/main/legacy-migration.ts) | One-time, read-only import of the pre-workspace SQLite format |
+| [`preload.ts`](../src/preload/preload.ts) | Exposes `window.doer` without exposing tokens or database access |
+| [`app-store.ts`](../src/renderer/app-store.ts) | Renderer read cache, subscriptions, event ordering and workspace isolation |
+| [`source.ts`](../supabase/functions/doer-api/source.ts) | Authenticated cloud API for uploads, conflicts, snapshots and restores |
 
-## Startup
+The old `AppService`, `SqliteDomainService`, `BackupService` and `SqliteDatabase` implementations have been removed. All normal application operations use the workspace stack.
 
-After Electron is ready, [`main.ts`](../src/main/main.ts) creates `AppService` with:
+## Startup and storage
 
-```ts
-new AppService({
-  databasePath: path.join(userDataPath, 'doer.sqlite3'),
-  userDataPath,
-  today,
-});
-```
+Main awaits `WorkspaceService.open(...)`. It opens `workspaces/local.sqlite3`, imports an older `doer.sqlite3` if needed, and loads device preferences. If a cached account exists, it opens that account's separate database and starts reconnecting in the background. Cached data remains usable offline.
 
-- `databasePath` identifies the SQLite file itself.
-- `userDataPath` identifies the application data directory, also used for recovery backups.
+Each account uses `workspaces/<account UUID>.sqlite3`. Its timer runtime and pending work stay in that workspace. The anonymous workspace's domain tables are local-only and never build an upload queue. Appearance and onboarding stay device-wide; auth sessions live in a separate encrypted file.
 
-`AppService` opens SQLite, loads preferences and timer state, and assembles its services. Main applies the persisted native theme before showing the window.
-
-The renderer subscribes to events and requests one bootstrap snapshot before mounting React:
+The renderer subscribes before requesting bootstrap, queues events arriving during startup, and then mounts React with six required slices:
 
 ```ts
 interface AppState {
   domain: DomainState;
   preferences: AppPreferences;
   timer: TimerState;
+  account: AccountState;
+  sync: SyncState;
+  workspace: WorkspaceState;
 }
 ```
 
-## Why application state has three slices
+Domain and timer revisions order events within a workspace. A workspace contains an identity and a monotonically increasing epoch. Switching workspaces resets cached revisions and editing UI. State events always carry their workspace; the renderer discards late events from an older workspace. Renderer commands carry the same scope so main can reject stale edits.
 
-- `DomainState` contains pursuits, plays, moves, statuses, blocks, the current day, and a revision.
-- `AppPreferences` contains appearance, palette, and onboarding completion.
-- `TimerState` contains the current timer day, selected block, phase, totals, display mode, and a revision.
-
-They share one bridge and store, but remain separate because they change independently. Replacing only the changed slice also avoids rerendering unrelated React consumers.
-
-Temporary component state—open popovers, form text, selected screen—uses `useState`. Persisted state originates outside React, so its hooks use `useSyncExternalStore`:
-
-```ts
-export function useTimerState(): TimerState {
-  return useSyncExternalStore(
-    appStore.subscribe,
-    appStore.getTimer,
-    appStore.getTimer,
-  );
-}
-```
-
-## Commands: renderer to main
-
-Commands are plain objects with a discriminating `type`:
-
-```ts
-{ type: 'createPursuit', name: 'Learn Spanish' }
-{ type: 'startTimer', blockId }
-{ type: 'setPreferences', preferences }
-```
-
-They are constructed where the user acts, usually in a React event handler. Their allowed inputs and results are defined once by `DomainCommandMap` and `AppCommandMap` in [`shared/types.ts`](../src/shared/types.ts) and [`shared/api.ts`](../src/shared/api.ts).
-
-The bridge does not implement each command. Its single dispatcher transports any valid `AppCommand` over one IPC channel:
-
-```ts
-dispatch: (command) =>
-  ipcRenderer.invoke(APP_CHANNELS.dispatch, command)
-```
-
-Main receives the value as `unknown`. [`AppService`](../src/main/app-service.ts) validates the command type and handles preferences and timers. Other commands go to [`SqliteDomainService`](../src/main/domain-service.ts), whose switch validates their fields and calls the appropriate database-backed operation.
-
-## Events: main to renderer
-
-Events report authoritative state after a change:
-
-```ts
-type AppEvent =
-  | { type: 'domainChanged'; domain: DomainState }
-  | { type: 'preferencesChanged'; preferences: AppPreferences }
-  | { type: 'timerChanged'; timer: TimerState }
-  | { type: 'navigate'; mode: Mode };
-```
-
-The first three contain a complete updated state slice, not a patch. `navigate` is a native-menu or tray instruction and does not represent persisted state.
-
-The event path is:
-
-```text
-Service changes state
-  -> AppService.emit(event)
-  -> main.ts broadcast(event)
-  -> webContents.send('app:event', event)
-  -> preload bridge subscriber
-  -> RendererAppStore.receive(event)
-  -> replace one state slice
-  -> notify React subscribers
-```
-
-Domain and timer revisions let the store ignore older events. During startup, the store subscribes before bootstrap and temporarily queues events so it cannot miss a change between subscribing and receiving the initial snapshot.
-
-## Full command-and-event chain
-
-Creating a pursuit demonstrates the complete round trip:
+## A local edit
 
 ```mermaid
 sequenceDiagram
-    participant UI as Plan.tsx
-    participant Store as RendererAppStore
-    participant Bridge as Preload bridge
-    participant Main as AppService
-    participant Domain as DomainService
-    participant DB as SQLite
-
-    UI->>Store: dispatch({ type: "createPursuit", name })
-    Store->>Bridge: dispatch(command)
-    Bridge->>Main: IPC app:dispatch
-    Main->>Domain: executeFromIpc(command)
-    Domain->>DB: transactional INSERT
-    DB-->>Domain: created Pursuit + new revision
-    Domain->>Main: notify domain changed
-    Main->>DB: read fresh DomainState
-    Main-->>Bridge: IPC domainChanged event
-    Bridge->>Store: receive(event)
-    Store->>Store: replace domain slice and notify
-    Store-->>UI: React rerenders
-    Domain-->>Main: created Pursuit result
-    Main-->>Bridge: resolve dispatch
-    Bridge-->>UI: promise resolves with Pursuit
+    participant UI as React / RendererAppStore
+    participant Main as WorkspaceService
+    participant DB as WorkspaceDatabase
+    participant Domain as Shared domain commands
+    UI->>Main: Preload IPC dispatch(command + workspace)
+    Main->>Main: Validate scope and command
+    Main->>DB: execute(command)
+    DB->>Domain: applyDomainCommand(previous state, command, context)
+    Domain-->>DB: New state and result
+    DB->>DB: Commit changed rows and mutation metadata atomically
+    DB-->>Main: Result
+    Main-->>UI: Scoped state events and command result
 ```
 
-The command produces two related outputs:
+The command result lets the caller select a newly created entity. State events refresh the renderer cache and notify React through `useSyncExternalStore`. Download notifications also trigger a refresh, including reconciliation of remote preset changes with the local timer.
 
-1. The result returns to the caller, allowing `Plan.tsx` to select the newly generated pursuit ID.
-2. The `domainChanged` event updates the renderer cache with the complete state accepted by SQLite.
+## Uploads and downloads
 
-If validation or persistence fails, the dispatch promise rejects and no successful state-change event is emitted.
+PowerSync provides local SQLite, a durable upload queue, reconnection and filtered downloads. Application code supplies the upload connector and server rules:
 
-## Timer detail
-
-Timer transitions are persisted immediately, but the database is not updated every display tick. A running timer stores its accumulated total and `startedAtMs`; elapsed time is calculated as:
-
-```ts
-accumulatedMs + (Date.now() - startedAtMs)
+```text
+Upload:   SQLite queue -> WorkspaceService connector -> Edge Function -> Postgres
+Download: Postgres -> PowerSync Cloud -> account SQLite -> state events -> React
 ```
 
-The renderer uses a local 250 ms `useState` interval only to redraw the clock. Start, pause, resume, stop, elapsed edits, preset changes, deletion, and day rollover publish `timerChanged` events.
+A queued mutation includes a stable ID, device identity, account generation, command intent, previous values and changed rows. The Edge Function verifies the account, applies shared validation/reconciliation and commits through a Postgres mutation function. Server-hashed compact receipts make retries safe, including preserved v1 requests. Ordinary v2 reads and baselines are scoped to the affected records/lists; see [the protocol](sync-protocol-v2.md). Network waits remain outside the local lifecycle queue, while guarded receipt application and workspace transitions serialize locally. Conflicts retain candidate values for user resolution. PowerSync downloads only rows belonging to the verified account; its stream filters are configured separately from Supabase RLS.
 
-## Backup and lifecycle changes
+## Timers and backups
 
-Not every update begins in a React component. Import, native menu actions, sleep/resume, and midnight rollover can originate in main. They use the same event stream, so the renderer receives authoritative updates regardless of their source.
+Timer state is local. A running timer stores accumulated milliseconds plus `startedAtMs`; display ticks derive elapsed time without writing SQLite on every tick. Preset definitions sync, while running state and elapsed totals do not. Sign-out pauses the account timer and preserves pending account work separately.
 
-Closing the window normally hides it; the main process, database, tray, and timer continue running. On a real quit, main closes SQLite. On relaunch, bootstrap restores persisted state, and a running timer derives its current elapsed time from its saved wall-clock start.
+The portable backup format remains version 1 and contains no replication metadata. Local import replaces the anonymous workspace after creating a recovery backup. Signed-in restore uses an online preview and explicit confirmation, saves local and cloud recovery snapshots, compares the account revision and replaces cloud data atomically. An incremented account generation prevents old offline writes from silently undoing the restore.
+
+## Compatibility and tests
+
+The only historical production adapter is `legacy-migration.ts`. It opens the old format read-only, uses SQLite's backup API to capture committed WAL data, and imports the retained snapshot into the new workspace. It marks completion last so interrupted imports can restart. The original file remains intact.
+
+The historical schema is frozen under `tests/fixtures/` solely to verify upgrades. Domain tests use the shared pure commands; service and persistence tests use the current workspace implementation; Electron tests seed current workspaces except for the explicit packaged upgrade test. Cloud integration tests use isolated local services.

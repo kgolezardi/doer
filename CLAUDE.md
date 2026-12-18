@@ -1,12 +1,12 @@
-# Recreate Doer as a Claude artifact
+# Developing Doer
 
 ## Objective and scope
 
-Use this repository as the source reference for recreating Doer’s existing **Phase I–III** application inside a Claude artifact. The owner wants to use the artifact instead of maintaining a standalone Mac app. This request is about reproducing the current product, including its interaction detail and visual finish.
+Preserve Doer’s Plan, Track, Review, What’s now, timers and visual detail. The current branch implements optional public accounts and offline sync through Supabase and PowerSync, using the restored Phase IV source and the handoff refactor. MCP and ChatGPT OAuth remain later work.
 
-Public accounts, Supabase, PowerSync, cloud database sharing, OAuth, and MCP are outside scope. Later experimental work is parked in local Git stashes and does not belong to this baseline. Do not add a backend as a prerequisite for reproducing the application.
+Electron main owns authentication, encrypted sessions, the async repository and sync. Keep the renderer behind its typed bridge. Read `docs/sync-protocol-v2.md` before changing mutation handling and `docs/phase4-decisions.md` before deploying. Local-only use, pending account isolation, portable backups and real-data recovery must remain supported. Do not migrate the installed app’s real data during development.
 
-The repository still contains the working Electron reference. The artifact port has not been implemented yet. Inspect that reference and its tests before changing behavior.
+The repository also serves as a reference for a future Claude artifact port. The artifact guidance below applies when that port is explicitly requested; it does not prohibit the account/sync implementation on this branch.
 
 ## Reading order and authority
 
@@ -14,8 +14,8 @@ The repository still contains the working Electron reference. The artifact port 
 2. `src/renderer/App.tsx`, `src/renderer/styles.css`, and the four screen components for the actual interface.
 3. `docs/phase1-decisions.md` for accepted UI behavior, terminology, recurrence, and ordering.
 4. `docs/phase2-decisions.md` for the later persistence, date, onboarding, and timer behavior that supersedes Phase I’s prototype limits.
-5. `src/domain/`, `src/main/domain-service.ts`, and the tests for exact transitions and edge cases.
-6. `docs/specs.md` for product intent and the new artifact direction.
+5. `src/domain/`, `src/main/workspace-service.ts`, and the tests for exact transitions and edge cases.
+6. `docs/specs.md` for product intent and the current roadmap.
 
 Do not reproduce obsolete concepts listed as superseded in the Phase I document: Define, a Blocks screen, a timer popover, a permanent left sidebar, or automatically coupled statuses/moves/plays.
 

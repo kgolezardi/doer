@@ -1,8 +1,8 @@
 # Doer — Product Spec
 
-*Phase I–III reference. Next direction: recreate this application as a Claude artifact.*
+*Working title. Draft v3. High-level and expected to change during build.*
 
-This repository preserves the local application through Phase III. Read [phase1-decisions.md](./phase1-decisions.md) for accepted interaction and visual behavior, [phase2-decisions.md](./phase2-decisions.md) for persistence and timer rules, and [../CLAUDE.md](../CLAUDE.md) for the artifact migration brief. Later decisions supersede earlier prototype limitations. Public accounts, database sharing, remote synchronization, and MCP are outside the new direction.
+The accepted local application behavior is detailed in [phase1-decisions.md](./phase1-decisions.md) and [phase2-decisions.md](./phase2-decisions.md). The next phases below cover account authentication and sync, a learning MCP server, and the complete Doer MCP integration.
 
 ---
 
@@ -22,11 +22,13 @@ A standard macOS desktop app with three modes:
 
 | Mode | Purpose |
 |---|---|
-| **Plan** | Maintain pursuits and organize plays. Timer presets are edited in Track. |
+| **Plan** | Set up pursuits and plays. Timer presets are managed in Track. |
 | **Track** | Record the current day and run timers. The primary daily surface. |
 | **Review** | Look at pursuits over weeks and months. Read-only. |
 
-The tool is **synchronous**: it is used during the day, in the moment, rather than as a nightly journalling exercise. The main window holds all three modes. The menu bar item displays remaining timer time and opens Track; timer controls stay inside Track. There is no separate timer popover. Backfilling earlier days is supported but is not the intended mode of use.
+The tool is **synchronous**: it is used during the day, in the moment, rather than as a nightly journalling exercise. The main window holds all three modes. A menu bar extra provides a popover for the running timer so the clock stays reachable without keeping the window open. Backfilling earlier days is supported but is not the intended mode of use.
+
+The macOS app remains the primary visual interface. ChatGPT, connected to Doer's remote MCP server, provides the phone interface for reading and changing the shared pursuit record. A separate native phone app is no longer planned. The user has verified that an MCP connection created on desktop can be used from ChatGPT on their phone; this exact workflow must also be verified with Doer's own server.
 
 ### Vocabulary
 
@@ -65,6 +67,10 @@ A consequence of the second point: Track is two panes rather than one list — p
 - Bucketed into **Now**, **Later**, **Played**.
 - Easy movement between buckets.
 
+**Timer presets (managed in Track)**
+- Add, edit, delete.
+- Each carries an **Allocation**, a daily time budget.
+
 ### 3.2 Track
 
 The primary surface. Two independent things happen here.
@@ -72,16 +78,16 @@ The primary surface. Two independent things happen here.
 **Annotating pursuits.** For each active pursuit, on the selected day:
 - Set **status**: Nothing / Thought / Moved. Default is untagged, which reads as Nothing. Status is set manually and can be changed in any direction at any time.
 - Add **moves** as bullet points, with the same seamless add / edit / delete behaviour as plays. Each move is its own record, attached to that pursuit on that day.
-- Expand a pursuit to see its effective Now plays inline, and mark them Played.
+- Expand a pursuit to see its Now and Later plays inline, and mark them Played.
 
 Status is independent of moves. Logging a move does not auto-set Moved — an idea recorded as a move may still be Thought. Auto-promoting status on text entry would collapse the two states.
 
-**Running timers.** Timers attach to saved presets (internally named blocks). Presets are created, renamed, allocated, and deleted in Track.
-- Starting a preset updates the large clock in Track.
+**Running timers.** Timers attach to blocks.
+- Starting a block's timer opens the popover.
 - Two equivalent displays, switchable: **burn-down** (allocation remaining) and **stopwatch** (elapsed). Same underlying clock.
 - Past zero, the burn-down continues into negative with clear visual treatment for overtime; the stopwatch keeps counting up. Zero is neutral — neither a finish line nor a violation.
-- Pause, resume, or stop through the clock controls in Track.
-- **Exclusive**: only one timer runs at a time. Switching presets first commits elapsed time on the previous preset.
+- Pause, or stop and close the popover.
+- **Exclusive**: only one timer runs at a time. Starting a second stops the first.
 - No pomodoro, no fixed intervals, no time-blocking.
 - Accumulated time for a block on a day is directly editable.
 - If the app quits or the machine sleeps with a timer running, it resumes — it knows when it started and that it has not been stopped.
@@ -89,8 +95,8 @@ Status is independent of moves. Logging a move does not auto-set Moved — an id
 
 **Day handling**
 - The active day rolls over at midnight by default.
-- Continuing the previous day past midnight remains deferred; it is not implemented in the reference app.
-- A date selector allows moving to earlier days. On a non-active day, timer controls are unavailable; moves, status, and plays work normally.
+- A control allows continuing the previous day past midnight, keeping it as the active day, with the option to return to today.
+- A date selector allows moving to earlier days. On a non-active day, timers and the popover are unavailable; moves, status, and plays work normally.
 - Backfill has no limit on how far back it reaches.
 
 ### 3.3 Review
@@ -109,6 +115,16 @@ Two independent selectors:
 
 Archived pursuits appear only if they have content in the selected period.
 
+### 3.4 ChatGPT through MCP
+
+ChatGPT is an additional client of the same account data, not a separate record to reconcile manually. Initial remote workflows include asking what is in Now, adding or completing plays, recording moves and daily status, maintaining pursuits, and reviewing a week or month.
+
+- The integration works against the hosted backend while the Mac is asleep or Doer is closed. Changes reach the desktop when it reconnects.
+- Anyone can create a Doer account through self-service signup. Each account has its own data and independently authorizes ChatGPT access. Shared pursuits and collaboration remain outside these phases.
+- Existing domain semantics apply equally through ChatGPT: completing a play does not create a move or change status; recording a move does not change status; recurrence and ordering retain their existing meaning.
+- Running timers, timer controls, and elapsed totals remain local to the Mac. MCP may manage synchronized timer presets, but does not start, pause, resume, stop, or adjust a running desktop timer.
+- The initial integration uses conversational tools. A custom ChatGPT widget or embedded recreation of the desktop UI is not required.
+
 ---
 
 ## 4. Tech stack
@@ -119,13 +135,49 @@ Chosen over Tauri deliberately: broader ecosystem, more predictable native modul
 
 **No Xcode IDE required.** Xcode Command Line Tools are needed for the compiler, linker, and code signing. Xcode itself is never opened.
 
-### Data
+### Data, authentication, and hosting
 
-The Phase III reference uses local SQLite, owned by Electron main, for domain records, preferences, and timer persistence. A typed preload bridge supplies a revision-aware renderer cache. There is no network dependency on the interaction path.
+- **Phase 1**: in-memory only. Nothing persists.
+- **Phase 2**: local SQLite. Local is the source of truth for all reads and writes; there is no network on the interaction path.
+- **Phase 4**: Supabase Auth and Postgres for self-service accounts, per-user data isolation, and bidirectional sync with desktop SQLite.
+- **Phase 5**: a Supabase Edge Function exposes one static MCP learning tool.
+- **Phase 6**: an authenticated Doer MCP server exposes the agreed remote workflows against the shared backend.
 
-Records retain UUIDs, creation/update timestamps, soft-deletion timestamps, archive state, explicit ordering, and the original local-date keys. `userId` is a legacy local metadata field in the portable format, not an active account feature. Import/export uses the versioned `doer.backup` format; importing replaces local data after validation and saves a recovery backup.
+**Accepted stack:** Supabase for the remote database and authentication, email one-time-code sign-in, and Supabase Edge Functions for MCP hosting. Cloudflare is optional for hosting the small web login/consent frontend or for a later hosting change. D1 and a second remote database are not part of the baseline.
 
-The Claude artifact should preserve these behaviors using storage supported by its target environment and portable JSON backups. Electron main, SQLite, native menus, and the tray are reference implementation details to adapt. No shared database, remote sync, authentication server, or MCP service is required.
+**Data ownership:** SQLite remains the store read by the desktop UI, with mutations owned by Electron main. Supabase holds accepted data for each account, shared between that account's desktop and MCP clients. Each user's records, local cache, pending changes, and sync cursors must remain isolated from other accounts. Offline desktop changes commit locally and remain pending until accepted remotely; downloading remote changes must not silently erase pending work. The renderer continues to use its existing typed bridge and revision-aware cache.
+
+**Initial synchronization scope**
+
+| Data | Initial behavior |
+|---|---|
+| Pursuits, plays, moves, daily statuses | Sync, including ordering, archive state, recurrence, and soft deletions |
+| Timer presets (`blocks`) | Sync names, allocations, ordering, and deletion; reconcile changes with the existing local timer controller |
+| Running/paused timer state and elapsed totals | Remain local to the Mac |
+| Appearance, palette, onboarding, and temporary UI state | Remain local initially |
+| Local backup files | Remain local; define how importing a backup affects a connected account before enabling that combination |
+
+The local schema is built sync-ready from the start, before any sync exists:
+- Client-generated **UUID primary keys**, never auto-increment — offline devices must be able to create rows without a server round trip.
+- **`updated_at`** on every row.
+- **Soft deletes** via `deleted_at`. A deletion must be able to propagate; the absence of a row cannot.
+- A **`user_id`** column, using a local placeholder until phase 4 explicitly associates existing local records with the authenticated user's account.
+- Row-level security policies written into the first Supabase migration rather than retrofitted.
+
+These columns cost nothing now and are expensive to add to months of existing data later.
+
+**Sync uses PowerSync Cloud.** Electron main uses `@powersync/node` with `better-sqlite3`, one asynchronous repository and a separate database per account and local-only workspace. PowerSync manages downloads and a durable offline upload queue; Doer validates commands and resolves conflicts through its authenticated Supabase Edge API. Local-only tables create no upload queue. The desktop revision remains a local renderer-cache mechanism; workspace generations discard late events after account switches. Account revisions and restore generations are separate cloud concepts. See [Phase IV decisions and operations](./phase4-decisions.md).
+
+**Authentication has two roles.** Users create and sign into their own Doer accounts through Supabase Auth. Separately, each user grants ChatGPT delegated access to their own Doer account through OAuth. The MCP server verifies access tokens and enforces user and client permissions; it derives ownership from the verified identity rather than trusting a tool argument. Normal tool queries run with user-scoped database access under Row Level Security. Database administrator credentials are not supplied to ChatGPT or the desktop.
+
+The baseline is Supabase Auth's OAuth server, with a small hosted sign-in/consent page and registered ChatGPT callbacks. Selecting OAuth in ChatGPT is the final connection configuration, after those server components exist. Provider capabilities, client registration, token audience, and permission enforcement must be checked during implementation; custom tool scopes must not be assumed to exist merely because a provider supports OAuth.
+
+Implementation references:
+
+- [Supabase OAuth server setup](https://supabase.com/docs/guides/auth/oauth-server/getting-started)
+- [Supabase MCP authentication](https://supabase.com/docs/guides/auth/oauth-server/mcp-authentication)
+- [Deploy an application MCP server on Supabase](https://supabase.com/docs/guides/ai-tools/byo-mcp)
+- [ChatGPT MCP authentication requirements](https://developers.openai.com/plugins/build/auth)
 
 ### Design references
 
@@ -170,12 +222,100 @@ Then use it for real for two weeks before building further. This step is slow fo
 
 ### Phase 3 — Repair and refinement
 
-The reference includes Plan pane overflow fixes, improved drag ordering and previews, and long-play-text wrapping in Plan, Track, What’s now, and completed rows. Completion animation measures each row’s actual height so wrapped text does not clip during removal. Internal component names consistently use Plan.
+Address issues exposed by real use before expanding the architecture. Long play text now wraps in Plan, Track, What's now, and completed rows; rows grow with their content and preserve the completion animation.
 
-Previous-day continuation remains deferred. Existing midnight rollover, persisted timers, manual elapsed-time editing, unrestricted past-date backfill, appearance palettes, onboarding, and backup behavior are defined by Phase II.
+Continuing the previous day past midnight remains an outstanding product feature. It is not automatically a prerequisite for cloud sync; schedule it separately unless real use makes it a blocker. Further refinements can continue alongside later phases without silently expanding their scope.
 
-### Next direction — Claude artifact
+### Phase 4 — User accounts and database sync
 
-Recreate the current interface and domain behavior as a Claude artifact. Preserve Plan, Track, Review, What’s now, recurrence, ordering, independent statuses/moves/plays, timers, appearance, and backups. Adapt desktop-specific controls to the artifact surface. Source components and tests, followed by the accepted decision documents, are the reference for exact current behavior.
+**Purpose:** let anyone create an account and reliably synchronize their own data before connecting real MCP tools. Account isolation is part of the initial implementation. This phase does not require an MCP server or a native phone app.
 
-The former accounts/sync/MCP work is parked locally in Git stashes and is excluded from this committed baseline. Do not resume that roadmap as part of the artifact migration. See [../CLAUDE.md](../CLAUDE.md) for the implementation map and acceptance checklist.
+Accepted implementation sequence:
+
+1. **Establish persistence.** Use the asynchronous PowerSync repository and packaged native driver/workers. Back up and copy the legacy database through a resumable migration while retaining the original. Preserve UUIDs, history, ordering and timer behavior.
+2. **Create the cloud foundation.** Use a dedicated Doer Supabase project, PowerSync Cloud, versioned migrations, same-account references, RLS and identity-filtered PowerSync streams. Restrict domain writes to the validating Edge API. Local Docker services support development and integration tests.
+3. **Add public self-service accounts.** Email-code sign-in remains optional. Store sessions in Electron main using macOS-backed encryption. First sign-in merges unclaimed local data with the account, including populated cloud accounts, using normal conflict rules. Archive the transferred local workspace; isolate every account cache and pending queue. Sign-out pauses its timer and returns to local use. Expired sessions retain cached data and offline editing.
+4. **Upload and reconcile.** Stable mutation IDs, previous values and command intent support atomic transactions and durable retry receipts. Independent fields merge automatically; same-field changes, deletion versus editing, incompatible play transitions and competing reorders require resolution. Persist conflicting/rejected transactions before acknowledgment. Expose local/cloud candidates, text merging, recovery export, pending counts, sync time and retry.
+5. **Restore the account.** Signed-in backup import requires connectivity and replaces synchronized data on every client. Save local and cloud recovery backups, preview destination/counts, recheck cloud revision, replace atomically and increment the restore generation. Preserve stale queued work for explicit recovery. Preferences and paused timer state restore only on the importing Mac.
+6. **Verify and roll out.** Exercise isolated accounts, offline relaunch/retries, convergence, conflict and restore cases, then verify the packaged app before connecting real data. Record deployment and recovery procedures.
+
+The account timezone starts with the first device's IANA timezone and is editable. Existing date keys remain unchanged. Supabase's built-in email sender is retained at the owner's request; its current organization-member delivery restriction blocks unrestricted public email signup until an external sender is configured. No SMTP provider or domain has been purchased or configured.
+
+**Implementation status:** desktop and local cloud integration are implemented; packaged and unit checks run against disposable data. Production Supabase and filtered PowerSync replication are deployed; hosted email-code delivery and authenticated two-client acceptance remain before declaring Phase IV complete. Current infrastructure and remaining rollout steps are recorded in [phase4-decisions.md](./phase4-decisions.md).
+
+**Exit conditions:**
+
+- Existing real data is preserved locally and remotely, with a recoverable backup.
+- Desktop changes reach Supabase; authorized remote changes made through a test client or harness reach the desktop. No production MCP tool is needed to test this.
+- Remote changes made while Doer is closed appear after reopening and reconnecting.
+- Offline edits survive quit/relaunch and repeated upload attempts without duplicate records or unintended replay of an action.
+- Conflict, deletion, recurrence, and ordering behavior is specified and exercised, including the interaction of downloaded preset changes with a local active timer.
+- A new user can create and verify an account, sign in, and sync without a manually provisioned account or owner allowlist.
+- At least two independent accounts are exercised: unauthenticated requests and cross-account reads or writes are rejected, and new accounts do not inherit another user's data.
+- Switching accounts or reauthenticating preserves pending work under its original owner and does not expose another account's local cache or upload its changes.
+- Running timers and elapsed totals remain local, and their existing behavior is preserved.
+
+### Phase 5 — Learn MCP with one static tool
+
+**Purpose:** learn what an MCP server and tool look like, how the protocol is served, and how to deploy and connect them, before adding domain complexity.
+
+Breakdown:
+
+1. **Implement exactly one diagnostic tool**, for example `doer_connection_check`, taking no arguments and returning a fixed response such as `Doer MCP connection is working.` It reads no account data and performs no mutations. It is deliberately redundant from a product perspective.
+2. **Explain the small implementation.** Identify the tool's name, description, input schema, handler, response, and registration, plus the distinction between an MCP tool and the server hosting it. Keep the example small enough to inspect together.
+3. **Deploy a Supabase Edge Function** exposing the server through a stable HTTPS MCP endpoint. Verify initialization, tool discovery, and invocation with an MCP test client before connecting ChatGPT.
+4. **Connect through desktop ChatGPT and invoke from the phone.** Confirm the discovered tool returns the same fixed response on both surfaces. Document the deployed URL, deployment command, connection steps, and how to inspect failures.
+
+The static-only learning deployment may use no authorization because it exposes no private data or capability. That exception ends before any real Doer tool is available. OAuth may also be rehearsed with this same tool without adding a second tool.
+
+**Exit condition:** the developer understands the implementation and can redeploy it, connect it on desktop, and invoke its one static tool from ChatGPT on the phone. The diagnostic tool remains only until the real tool set replaces it in Phase 6.
+
+### Phase 6 — Authenticated Doer MCP integration
+
+**Purpose:** make ChatGPT a usable remote client for each user's synchronized Doer account, including while their Mac is asleep. Phase 4 must already provide reliable sync and account isolation; Phase 5 must already prove deployment and phone access.
+
+Breakdown:
+
+1. **Protect the MCP server with OAuth before exposing real data.** Configure Supabase's OAuth server, implement the hosted login/consent flow, register the ChatGPT client/callbacks, publish MCP authorization metadata, and verify issued tokens and permissions. Confirm expired/revoked access fails correctly and reconnecting works.
+2. **Define the complete remote capability inventory.** Use the table below to agree tool boundaries and schemas. Tools should follow user tasks rather than mirror every desktop IPC command. Review reads and writes separately, including destructive operations, before implementation.
+3. **Implement tools against the shared cloud command boundary.** Reuse the validation and domain semantics established in Phase 4. Use stable IDs, explicit result/error shapes, safe retry behavior, and concurrency handling. Return enough context to distinguish similarly named pursuits or plays. Resolve ambiguous targets before mutating data and preserve explicit dates for backfill.
+4. **Verify desktop and phone workflows.** Exercise creation, updates, completion and reopening, recurrence, review, and deletion against isolated test accounts. Verify that two users can independently connect ChatGPT and access only their own data. Check authorization isolation, retries, and delayed desktop synchronization, including phone writes while the Mac is unavailable.
+5. **Remove the static diagnostic tool.** Remove its registration and learning-only code, refresh the ChatGPT connection's advertised tools as needed, and verify it is no longer discoverable. Keep ordinary service diagnostics outside the user-facing tool inventory.
+
+Initial remote capability inventory:
+
+| Area | Required capabilities |
+|---|---|
+| Pursuits | List/inspect, create, rename, reorder, archive, restore, and soft-delete |
+| Plays | List/filter by pursuit, effective bucket and day; inspect, create, edit, move/reopen, complete, set recurrence, reorder within a bucket and across Now, sort Now by pursuit, and soft-delete |
+| Moves | Read, record, edit, and soft-delete for an explicit pursuit and day |
+| Daily statuses | Read and set Nothing / Thought / Moved, including supported backfill |
+| What's now | Retrieve the cross-pursuit effective Now list in its saved order and complete a selected play |
+| Review | Retrieve weekly/monthly, daily/aggregated status and moves using the existing rollup and deduplication rules |
+| Timer presets | List, create, rename/change allocation, reorder where supported, and delete; running timer controls and elapsed totals remain local |
+
+This inventory is not a requirement for one tool per row or operation. Phase 6 planning determines the smallest clear tool set that covers it. Local window/menu actions, appearance controls, native backup-file dialogs, and timer runtime operations are outside the MCP surface. Historical play-completion reporting remains outside the current model; `completedOn` must not be presented as a durable completion ledger.
+
+**Exit conditions:**
+
+- Each user can independently authorize ChatGPT and carry out the agreed phone workflows against only their own account.
+- A play created on the phone while the Mac is asleep appears once in Doer after reconnecting; a desktop edit is visible to a subsequent MCP read after sync.
+- The same domain rules and account boundaries hold across desktop and MCP, including retry and conflict cases.
+- The diagnostic tool is gone, and no unauthenticated path can access or mutate private Doer data.
+
+### Later work — Separate decisions
+
+- Notifications.
+- Continuing the previous day past midnight, if not completed during refinements.
+- Remote timer control or shared elapsed-time state, only if a later need justifies their additional ownership and concurrency rules.
+- Optional link between timers and pursuits, if it becomes useful to see how a preset's time was distributed across pursuits.
+- Shared pursuits and collaboration between accounts, only as an explicit product expansion. Self-service individual accounts are already in Phase 4.
+
+A native phone app is not on the roadmap; ChatGPT through MCP is the intended phone interface.
+
+### Next phase
+
+Finish Phase IV's hosted rollout and acceptance checks before Phase V. Phase V retains the single static MCP learning tool; Phase VI adds OAuth and real Doer tools through the same validated cloud command boundary. Neither phase starts as part of this implementation.
+
+
+Phase IV refactor: see [write protocol v2](sync-protocol-v2.md). This branch restores the account/sync implementation requested after the Claude artifact handoff. The artifact direction can reuse the same product and domain behavior.
